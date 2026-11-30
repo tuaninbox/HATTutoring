@@ -1,40 +1,56 @@
 # AI Tutor - Architecture Requirements
 
-## Architecture Principles
+## Technology Stack
 
-Frontend:
+### Frontend
+
 - Next.js 15
 - TypeScript
-- TailwindCSS
+- Tailwind CSS
 - shadcn/ui
 
-Backend:
+### Backend
+
 - Python 3.12+
 - FastAPI
 - Pydantic
 - SQLAlchemy
 
-Database:
-- PostgreSQL
+### AI Integration
 
-Deployment:
+- OpenAI GPT-5 for the initial implementation
+- An abstraction layer that supports Claude in the future
+
+### Database
+
+- PostgreSQL
+- Prisma ORM
+
+### Authentication
+
+- NextAuth/Auth.js
+- Username and password login
+
+### Containerization and Deployment
+
 - Docker
 - Docker Compose
-- Linux Server
+- Self-hosted deployment on a Linux server
 
-## Architecture Patterns
+## Architecture Principles
 
 - Clean Architecture
-- Service Layer Pattern
+- Modular design
+- Service Layer
 - Repository Pattern
 - Dependency Injection
-- Modular Design
 
-## AI Architecture Principles
+### AI Architecture Principles
 
 All AI business logic must be implemented through service classes.
 
-Required Services:
+Required services:
+
 - QuestionAnalysisService
 - QuestionGenerationService
 - HintGenerationService
@@ -43,78 +59,97 @@ Required Services:
 - AdaptiveLearningService
 
 Requirements:
-- No direct model calls from controllers.
+
+- Controllers must not call AI models directly.
 - Use dependency injection.
-- Provider-based architecture.
-- Strong typing for responses.
+- Use a provider-based architecture.
+- Use strongly typed responses.
 
 ## AI Abstraction Layer
 
-Create an AIProvider interface.
+Create an `AIProvider` interface with these methods:
 
-Methods:
-- analyzeQuestion()
-- generateQuestions()
-- generateHint()
-- generateExplanation()
-- evaluateAnswer()
-- detectMisconception()
+- `analyzeQuestion()`
+- `generateQuestions()`
+- `generateHint()`
+- `generateExplanation()`
+- `evaluateAnswer()`
+- `detectMisconception()`
 
-Providers:
-- OpenAIProvider
-- ClaudeProvider (future)
+Implement `OpenAIProvider` initially. Keep `ClaudeProvider` as a future provider and make provider selection configurable.
 
 ## AI Prompt Engineering
 
-Centralized prompts:
-- Question Analysis
-- Question Generation
-- Hint Generation
-- Explanation Generation
-- Difficulty Assessment
-- Misconception Detection
+Create centralized prompt templates for:
 
-No prompt hardcoding.
+1. Question analysis
+2. Question generation
+3. Hint generation
+4. Explanation generation
+5. Difficulty assessment
 
-## Database Requirements
+Store prompts separately. Do not hardcode prompts throughout the application.
 
-Entities:
+## Database Design
+
+Create a schema for:
+
 - Users
 - Roles
-- Students
-- Parents
 - Teachers
-- QuestionSets
+- Parents
+- Students
+- Classes
+- Teacher-to-class or teacher-to-student assignments
+- Parent-to-student links
+- Question sets
 - Questions
-- StudentAnswers
+- Student answers
 - Hints
 - Explanations
-- ProgressRecords
-- MasteryLevels
+- Progress records
+- Mastery levels
 - Sessions
-- PerformanceAnalytics
+- Performance analytics
 
-## Non Functional Requirements
+Authorization must use these relationships alongside user roles so teachers and parents receive appropriately scoped access.
 
-- Security First Design
-- Privacy by Design
-- AI Safety by Design
-- WCAG 2.2 AA Accessibility
-- Mobile Responsive
-- High Availability
-- Scalability
+## Non-Functional Requirements
+
+- Security-first design
+- Privacy by design
+- AI safety by design
+- Accessibility: WCAG 2.2 AA
+- Mobile responsive
+- High availability
 - Maintainability
 - Observability
+- Scalability
 - Testability
-- Cloud Readiness
+- Containerized deployment
+- Future cloud readiness
+
+## Administration and Operations
+
+Provide:
+
+- Environment variable and configuration management
+- Logging and error handling
+- Rate limiting
+- Input validation
+- API protection
+- Audit logging
+- Security best practices
 
 ## Deployment Requirements
 
-Current:
-- Docker Compose
-- Self-hosted Linux
+Current deployment target:
 
-Future:
+- Docker Compose
+- Self-hosted Linux server
+
+Future deployment readiness:
+
 - Azure
 - AWS
 - GCP

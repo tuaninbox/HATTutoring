@@ -2,80 +2,95 @@
 
 ## Development Workflow
 
-Before implementing code:
+Before implementing any code:
 
 1. Review all requirements.
-2. Identify gaps and risks.
+2. Identify missing information, assumptions, and risks.
 3. Produce:
-   - Architecture Diagram
+   - System Architecture Diagram
    - Security Architecture
    - Database ERD
    - API Design
    - Folder Structure
-   - Roadmap
-4. Explain tradeoffs.
-5. Perform threat assessment.
-6. Wait for approval.
+   - Implementation Roadmap
+4. Explain architectural decisions and trade-offs.
+5. Perform a threat assessment of the proposed architecture.
+6. Enumerate required security controls for:
+   - Authentication
+   - Authorization
+   - Data Protection
+   - AI Safety
+   - Prompt Injection Protection
+7. Wait for approval before generating production code.
 
 ## Implementation Phases
 
+Implementation must be performed in phases. Do not generate the entire application in a single response.
+
 ### Phase 1
+
 - Architecture
-- Security Design
-- Database Design
+- Security design
+- Database design
 
 ### Phase 2
+
 - Authentication
-- User Management
-- Base Framework
+- User management
+- Base framework
 
 ### Phase 3
-- AI Abstraction Layer
-- OpenAI Integration
+
+- AI abstraction layer
+- OpenAI integration
 
 ### Phase 4
-- Question Generation
-- Student Practice
+
+- Question generation
+- Student practice
 
 ### Phase 5
-- Adaptive Learning
-- Misconception Detection
-- Dashboards
+
+- Adaptive learning
+- Misconception detection
+- Dashboard features
 
 ### Phase 6
-- Security Review
+
+- Security review
 - Testing
 - Deployment
 
 ## Development Principles
 
-- Prefer maintainability over speed.
+- Prefer maintainability, security, and scalability over rapid code generation.
 - Prefer security over convenience.
 - Prefer scalability over shortcuts.
-- Do not generate the entire application in a single response.
 
 ## Required Deliverables
 
-1. Architecture Diagram
+Produce:
+
+1. System Architecture Diagram
 2. Database ERD
 3. Folder Structure
-4. Database Schema
+4. Prisma Schema
 5. API Design
-6. Authentication Design
-7. AI Design
+6. Authentication Implementation
+7. AI Integration
 8. Docker Configuration
-9. Deployment Guide
+9. Docker Compose Configuration
 10. README
+11. Local Development Guide
+12. Deployment Guide
+13. Production Deployment Checklist
 
 ## Architecture Decision Log
 
-Maintain:
+Maintain `docs/architecture-decisions.md` and record:
 
-- docs/architecture-decisions.md
-
-Record:
 - Decisions
-- Tradeoffs
+- Trade-offs
 - Assumptions
 - Rejected alternatives
 
@@ -85,5 +100,4 @@ Record:
 - Integration tests
 - End-to-end tests
 - Security tests
-
-Target coverage: 80%+
+- Target coverage: 80%+
