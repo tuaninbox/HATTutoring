@@ -52,6 +52,11 @@ Capabilities:
 - View explanations
 - Track their own progress only.
 
+## Account Access
+
+- Support local username and password sign-in initially.
+- Prepare the authentication design to support OIDC in the future.
+
 ## Question Input
 
 ### Phase 1

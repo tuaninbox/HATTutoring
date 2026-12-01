@@ -74,7 +74,7 @@ Produce:
 1. System Architecture Diagram
 2. Database ERD
 3. Folder Structure
-4. Prisma Schema
+4. SQLAlchemy Models and Alembic Migrations
 5. API Design
 6. Authentication Implementation
 7. AI Integration

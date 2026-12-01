@@ -110,8 +110,13 @@ Frontend
 - shadcn/ui
 
 Backend
-- Next.js API Routes
-- TypeScript
+
+- Python 3.12+
+- FastAPI
+- Pydantic
+- SQLAlchemy
+- FastAPI is the sole application-data API and the only service that reads or writes application data.
+- Next.js calls FastAPI and does not access the application database directly.
 
 AI Integration
 - OpenAI GPT-5 (initial implementation)
@@ -119,11 +124,14 @@ AI Integration
 
 Database
 - PostgreSQL
-- Prisma ORM
+- SQLAlchemy ORM, used by FastAPI
+- Alembic as the single migration system, run by the FastAPI deployment process.
+- The FastAPI backend owns the application schema and migrations; no other service defines or applies them.
 
 Authentication
-- NextAuth/Auth.js
-- Username and Password login
+- Local username and password authentication initially, managed by FastAPI.
+- Prepare the authentication design to support OIDC in the future.
+- FastAPI validates identity and enforces authorization on every protected operation.
 
 Containerization
 - Docker
@@ -163,7 +171,7 @@ Implement:
 - Type validation
 - Length validation
 - Content validation
-- Schema validation using Zod
+- Schema validation using Pydantic on FastAPI and Zod on the Next.js client where appropriate.
 
 Never trust client-side validation alone.
 
@@ -183,7 +191,7 @@ Protect against:
 Requirements:
 
 - Use parameterized queries
-- Use Prisma ORM safely
+- Use SQLAlchemy safely
 - Never concatenate user input into queries
 - Never execute raw user input
 - Sanitize all dynamic inputs
@@ -1009,7 +1017,7 @@ Generate:
 1. System Architecture Diagram
 2. Database ERD
 3. Folder Structure
-4. Prisma Schema
+4. SQLAlchemy Models and Alembic Migrations
 5. API Design
 6. Authentication Implementation
 7. AI Integration

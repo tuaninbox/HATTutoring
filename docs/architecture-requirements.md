@@ -15,6 +15,8 @@
 - FastAPI
 - Pydantic
 - SQLAlchemy
+- FastAPI is the sole application-data API and the only service that reads or writes application data.
+- Next.js calls FastAPI and does not access the application database directly.
 
 ### AI Integration
 
@@ -24,12 +26,15 @@
 ### Database
 
 - PostgreSQL
-- Prisma ORM
+- SQLAlchemy ORM, used by FastAPI
+- Alembic migrations, owned and applied by the FastAPI backend
 
 ### Authentication
 
-- NextAuth/Auth.js
-- Username and password login
+- Local username and password authentication initially, managed by FastAPI.
+- Prepare the authentication design to support OIDC in the future.
+- FastAPI validates identity and enforces authorization on every protected operation.
+- Define a secure session or token contract for requests from the Next.js frontend to FastAPI; FastAPI must not trust frontend-only session state.
 
 ### Containerization and Deployment
 
@@ -113,6 +118,8 @@ Create a schema for:
 - Performance analytics
 
 Authorization must use these relationships alongside user roles so teachers and parents receive appropriately scoped access.
+
+FastAPI is the sole owner of the application database schema. Use Alembic as the single migration system, run by the FastAPI deployment process. No other service may define or apply application database migrations.
 
 ## Non-Functional Requirements
 

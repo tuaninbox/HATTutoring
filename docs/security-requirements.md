@@ -21,7 +21,7 @@ Implement:
 - Type validation
 - Length validation
 - Content validation
-- Schema validation using Zod
+- Schema validation using Pydantic on FastAPI and Zod on the Next.js client where appropriate.
 
 ## Injection Attack Protection
 
@@ -37,7 +37,7 @@ Protect against:
 Requirements:
 
 - Use parameterized queries.
-- Use Prisma ORM safely.
+- Use SQLAlchemy safely.
 - Never concatenate user input into queries.
 - Never execute raw user input.
 - Sanitize all dynamic inputs.
@@ -106,6 +106,9 @@ Reject executable content.
 
 Requirements:
 
+- FastAPI manages local username and password authentication initially.
+- Prepare the authentication design to support OIDC in the future.
+- FastAPI must validate identity before processing every protected operation.
 - Hash passwords using Argon2.
 - Implement rate limiting and account lockout protection.
 - Design for future MFA.
