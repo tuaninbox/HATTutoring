@@ -101,3 +101,9 @@ Maintain `docs/architecture-decisions.md` and record:
 - End-to-end tests
 - Security tests
 - Target coverage: 80%+
+- Test tenant isolation for Admin, Operator, Teacher, Parent, and Student actions.
+- Test that a parent cannot access an unlinked child, a teacher cannot access an unassigned student, and a student cannot access another student's records.
+- Test that Operator and Teacher account creation/password-reset actions are limited to their permitted tenant and roles.
+- Test that expired/revoked sessions and sessions with removed roles or tenant memberships cannot perform protected actions.
+- Test pre-auth and session-bound CSRF behavior, including missing, invalid, foreign-origin, and replayed tokens.
+- Test account/archive closure, configured archive retention, restore authorization, and expiry purge behavior.

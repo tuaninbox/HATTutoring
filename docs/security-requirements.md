@@ -63,6 +63,12 @@ Protect against CSRF attacks using:
 - SameSite cookies
 - Origin validation
 - Anti-forgery middleware
+- Use the same-origin Next.js BFF; only Next.js is browser-reachable and FastAPI remains private.
+- FastAPI issues a short-lived, one-use pre-auth challenge and `__Host-preauth` cookie. Validate the challenge-cookie/token pair, exact public `Origin`, rate limits, and credentials on login; consume the challenge on successful authentication.
+- FastAPI issues the opaque `__Host-session` cookie. The BFF relays `Set-Cookie` headers unchanged and forwards only required cookies, CSRF headers, and `Origin`.
+- Use `Secure`, `HttpOnly`, `Path=/`, no `Domain`, and `SameSite=Lax` on both cookies. Keep CSRF tokens out of URLs and persistent browser storage.
+- For state-changing authenticated requests, validate a session-bound CSRF token and `Origin`. Logout revokes the session and expires the cookie.
+- Never trust caller-supplied user, role, or tenant headers. Trust forwarded headers only from the configured proxy/BFF.
 
 ## Server-Side Request Forgery (SSRF)
 
@@ -120,11 +126,12 @@ Requirements:
 Implement Role-Based Access Control (RBAC) for:
 
 - Admin
+- Operator
 - Teacher
 - Parent
 - Student
 
-Combine role checks with relationship-based authorization. Enforce access on the server for every route, API operation, and resource:
+Use tenant-scoped permissions together with relationship-based authorization. Users may have different roles in different tenants. Enforce access on the server for every route, API operation, and resource:
 
 - Route-level authorization
 - API-level authorization
@@ -132,12 +139,28 @@ Combine role checks with relationship-based authorization. Enforce access on the
 
 Access boundaries:
 
-- Admins may create, update, deactivate, and assign roles to accounts. They must not have routine access to students' learning records. Any exceptional support access must be authorized, limited, and audited.
-- Teachers may access educational progress and submitted answers only for students or classes assigned to them. They must not access private family information or unrelated account details.
+- Admins may manage tenant organizations, accounts, and role assignments across tenants, including initiating password resets. They must not have routine access to students' learning records. Any exceptional support access must be authorized, limited, and audited.
+- Operators may create, update, deactivate, and initiate password resets for accounts only within their assigned tenant(s). They cannot grant platform-wide roles, access other tenants, or access learning records solely by virtue of the Operator role.
+- Teachers may create Parent and Student accounts and initiate password resets for those accounts within their tenant. They may access educational progress and submitted answers only for students or classes assigned to them, and must not access private family information or unrelated account details.
 - Parents may access educational information only for their own linked child or children.
-- Students may access only their own records.
+- Parents may create or access a student account only for their own verified, linked child or children.
+- Students may practice questions and access only their own results and records.
 
-Enforce these boundaries in server-side data access; do not rely on client-side hiding or filtering. Audit administrative account and role changes.
+Every tenant-owned record must be scoped to one tenant. FastAPI must verify the user's active tenant membership and resource relationship on every request; never trust a tenant ID, role, or user ID supplied by the client as authorization. Enforce these boundaries in server-side data access; do not rely on client-side hiding or filtering. Audit tenant creation, account lifecycle changes, role changes, password-reset initiation, and exceptional support access.
+
+Permission identifiers and scope:
+
+- Admin: `manage_tenant_all`, `create_account_all`, and `reset_password_all`; global tenant/account administration only, not routine learning-record access.
+- Operator: `create_account_tenant`, `manage_account_tenant`, and `reset_password_tenant`, limited to assigned tenant(s).
+- Teacher: `create_account_tenant` and `reset_password_tenant` only for Parent/Student accounts in their tenant; `add_question_tenant`; `view_result_tenant` further restricted to assigned students/classes.
+- Parent: `create_linked_student_account` and `view_result_tenant` further restricted to verified linked children.
+- Student: `do_test_tenant` and `view_result_tenant` further restricted to their own records.
+
+Role grants must enforce allowed role targets: tenant Operators cannot grant Admin/Operator roles; Teachers can create/reset only Parent/Student accounts; Parents can create only verified linked-child accounts.
+
+Operator permissions are for account administration only; they do not grant read or write access to learning content or results. Platform Admin permissions apply across tenants to tenant/account administration, not routine educational-record access.
+
+For OIDC, bind identities using the provider identifier and stable subject (`iss`/`sub` or equivalent), not email. Linking an external identity to an existing account requires an authenticated, verified flow; an email match alone must never merge accounts.
 
 ## Secrets Management
 
@@ -155,6 +178,7 @@ Implement:
 
 - IP rate limiting
 - User rate limiting
+- Tenant rate limiting
 - AI request rate limiting
 - Login throttling
 
@@ -166,6 +190,7 @@ Log:
 
 - Authentication events
 - Authorization failures
+- Tenant creation, membership changes, account archive/restore/purge, and role changes
 - Question generation requests
 - AI interactions
 - Administrative actions
@@ -229,6 +254,10 @@ Requirements:
 - Minimize stored personal data.
 - Encrypt sensitive data at rest.
 - Encrypt data in transit using HTTPS/TLS.
+- On account closure or deletion, revoke sessions and immediately make the account and associated tenant data unavailable for normal use.
+- Archive accounts, answers, saved prompts/question text, and learning history for `ARCHIVE_RETENTION_DAYS` (default: 30 days), configurable per deployment.
+- Archived records must not be used for AI processing, dashboards, or ordinary account access. At expiry, permanently delete or irreversibly anonymize them under the approved retention policy.
+- Audit archive, restore, and purge actions. Apply the archive/purge policy to tenant-owned records and document how archived data expires from backups.
 
 Prepare the architecture for:
 
@@ -247,6 +276,12 @@ Build security testing into the development lifecycle. Include:
 - Container image scanning
 - Security header validation
 - Sample security test cases
+- Cross-tenant isolation for every tenant-scoped role and resource.
+- Parent access to an unlinked child is denied; teacher access to an unassigned student is denied; students cannot access another student's records.
+- Admin account/tenant management does not grant routine access to learning records; Operator and Teacher account actions are restricted to permitted tenant roles and scope.
+- Expired and revoked sessions fail; role or tenant-membership changes take effect on subsequent requests.
+- Missing, invalid, foreign-origin, and replayed CSRF tokens are rejected for login and state-changing operations.
+- Archive immediately blocks normal access, and retention expiry purges or anonymizes records using the configured retention period.
 
 ## Secure Development Requirements
 

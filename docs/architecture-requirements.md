@@ -34,7 +34,11 @@
 - Local username and password authentication initially, managed by FastAPI.
 - Prepare the authentication design to support OIDC in the future.
 - FastAPI validates identity and enforces authorization on every protected operation.
-- Define a secure session or token contract for requests from the Next.js frontend to FastAPI; FastAPI must not trust frontend-only session state.
+- FastAPI is the session authority and cookie issuer; Next.js is a same-origin BFF that relays requests/cookies without interpreting identity.
+- Only Next.js is reachable by the browser. FastAPI is private to the service network.
+- Use a short-lived, one-use pre-auth CSRF challenge for login and a session-bound CSRF token for state-changing requests.
+- Use `__Host-preauth` and `__Host-session` cookies with `Secure`, `HttpOnly`, `Path=/`, no `Domain`, and `SameSite=Lax`. The BFF preserves `Set-Cookie` headers and forwards only required cookies/headers.
+- Map OIDC identities by provider and stable subject, not email.
 
 ### Containerization and Deployment
 
@@ -99,8 +103,11 @@ Store prompts separately. Do not hardcode prompts throughout the application.
 
 Create a schema for:
 
+- Tenants/organizations
 - Users
 - Roles
+- Permissions, role-permission mappings, platform role grants, tenant memberships, and tenant-scoped role grants
+- External identities keyed by identity provider and stable subject
 - Teachers
 - Parents
 - Students
@@ -120,6 +127,10 @@ Create a schema for:
 Authorization must use these relationships alongside user roles so teachers and parents receive appropriately scoped access.
 
 FastAPI is the sole owner of the application database schema. Use Alembic as the single migration system, run by the FastAPI deployment process. No other service may define or apply application database migrations.
+
+Support multiple tenants in one deployment. A global user account may have different roles and profiles in multiple tenants. Every tenant-owned resource must belong to exactly one tenant, and tenant-scoped relationships must not cross tenant boundaries. Enforce tenant scope through server-side authorization and database constraints (including composite foreign keys or equivalent safeguards). FastAPI must derive and verify tenant access from the authenticated user's memberships; a client-supplied tenant ID is only a selector, never proof of access.
+
+On account closure or deletion, archive accounts and associated tenant-owned answers, saved prompts/question text, and learning history for the configurable `ARCHIVE_RETENTION_DAYS` period (default 30 days), then permanently delete or irreversibly anonymize them. Revoke sessions immediately and exclude archived data from normal queries, dashboards, and AI requests.
 
 ## Non-Functional Requirements
 
@@ -147,6 +158,8 @@ Provide:
 - API protection
 - Audit logging
 - Security best practices
+- Tenant-scoped account lifecycle and AI budgets, with deployment-configurable archive retention.
+- A configurable `ARCHIVE_RETENTION_DAYS` value with a default of 30 days.
 
 ## Deployment Requirements
 

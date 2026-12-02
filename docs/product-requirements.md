@@ -10,23 +10,36 @@ Students answer questions and receive immediate feedback, progressive hints, ste
 
 The primary target audience is primary school students (Year 1 to Year 6). The architecture must allow future support for middle school and high school students.
 
+## Organization Scope
+
+The application must support multiple tenant organizations within a deployment. User accounts may have memberships and different roles in multiple tenants. Tenant membership and resource ownership must be checked for every tenant-scoped action.
+
 ## User Types
 
 ### Admin
 
 Capabilities:
 
-- Create, update, and deactivate user accounts.
-- Assign and manage user roles.
+- Manage tenant organizations and accounts across all tenants, including account creation, deactivation, role assignment, and password-reset initiation.
 - Support account administration without routine access to students' learning records.
 
 Any exceptional access to learning records for support must be authorized, limited to what is needed, and audited.
+
+### Operator
+
+Capabilities within assigned tenant(s) only:
+
+- Create, update, and deactivate user accounts.
+- Manage tenant-scoped roles and initiate password resets.
+- Cannot manage accounts or roles in other tenants or assign platform-wide Admin/Operator roles.
 
 ### Teacher
 
 Capabilities:
 
 - Log in
+- Create Parent and Student accounts within their tenant.
+- Initiate password resets for Parent and Student accounts within their tenant.
 - Create practice sets
 - Paste sample questions
 - Generate similar questions
@@ -39,6 +52,7 @@ Capabilities:
 Capabilities:
 
 - Log in
+- Create or access accounts only for their own verified, linked child or children.
 - View the progress, strengths, weaknesses, and explanations of their own linked child or children only.
 - Not view other students' or families' information.
 
@@ -51,11 +65,21 @@ Capabilities:
 - Request hints
 - View explanations
 - Track their own progress only.
+- Practice questions and view their own results only.
 
 ## Account Access
 
 - Support local username and password sign-in initially.
 - Prepare the authentication design to support OIDC in the future.
+- Map an OIDC identity using the identity provider and stable subject identifier, not email address.
+- Keep tenant memberships and roles separate from authentication identity; a user may have different roles in different tenants.
+
+## Account Closure and Archiving
+
+- On account closure or deletion, immediately revoke active sessions and make the account and associated tenant data unavailable for normal use.
+- Archive the account, answers, saved prompts/question text, and learning history for a configurable period. The default `ARCHIVE_RETENTION_DAYS` is 30.
+- At the end of the archive period, permanently delete or irreversibly anonymize archived records according to the approved retention policy.
+- Archived data must not be used for AI requests, dashboards, or routine account access. Access to restore an archive is tenant-scoped, authorized, and audited.
 
 ## Question Input
 

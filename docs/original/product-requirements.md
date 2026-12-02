@@ -147,6 +147,10 @@ Architecture
 - Service Layer
 - Repository Pattern
 
+Multi-tenancy
+- Support multiple tenant organizations within a deployment.
+- Tenant memberships and permissions are scoped; tenant-owned records must not be accessible across tenants.
+
 ==================================================================
 SECURITY REQUIREMENTS
 ==================================================================
@@ -227,6 +231,14 @@ Requirements:
 - SameSite cookies
 - Origin validation
 - Anti-forgery middleware
+- Use a same-origin Next.js BFF; only Next.js is reachable by the browser and FastAPI remains private to the service network.
+- FastAPI is the session authority and cookie issuer. Next.js relays requests and `Set-Cookie` headers without interpreting identity.
+- Before login, FastAPI creates a short-lived, one-use pre-auth challenge and `__Host-preauth` cookie. The browser sends the returned token in `X-CSRF-Token`.
+- FastAPI validates the pre-auth cookie/token pair, exact public `Origin`, rate limits, and credentials; it consumes the challenge and issues a new opaque `__Host-session` cookie on success.
+- For later requests, the BFF forwards only the required session cookie, CSRF token for state-changing requests, and original `Origin`. FastAPI validates the session and CSRF protections before authorization.
+- Use `Secure`, `HttpOnly`, `Path=/`, no `Domain`, and `SameSite=Lax` for both cookies. Keep CSRF tokens out of URLs and persistent browser storage.
+- Store only a hash of the session identifier server-side. Revoke sessions on logout, account closure, and applicable role or tenant-membership changes.
+- Preserve `Set-Cookie` headers through the BFF. Never trust caller-supplied identity or role headers.
 
 ------------------------------------------------------------------
 SERVER SIDE REQUEST FORGERY (SSRF)
@@ -293,6 +305,8 @@ Requirements:
 - Secure session handling
 - Session timeout
 - Session revocation
+- Support local username/password authentication initially and prepare for OIDC.
+- For OIDC, map an external identity by provider and stable subject, not email address.
 
 Never store passwords in plain text.
 
@@ -300,11 +314,12 @@ Never store passwords in plain text.
 AUTHORIZATION SECURITY
 ------------------------------------------------------------------
 
-Implement Role-Based Access Control (RBAC).
+Implement tenant-scoped Role-Based Access Control (RBAC) combined with resource relationships. A user may have different roles in multiple tenants.
 
 Roles:
 
 - Admin
+- Operator
 - Teacher
 - Parent
 - Student
@@ -315,7 +330,17 @@ Requirements:
 - API-level authorization
 - Resource-level authorization
 
-Users can only access their own data.
+Tenant-owned resources must belong to one tenant. FastAPI must verify active tenant membership and resource ownership/relationships for each protected operation. A tenant ID supplied by the client is only a selector, never proof of access.
+
+Permission scopes:
+
+- Admin: `manage_tenant_all`, `create_account_all`, and `reset_password_all`. Admin manages tenant organizations, accounts, and roles across tenants, but has no routine access to student learning records. Exceptional support access must remain authorized, time-limited, and audited.
+- Operator: `create_account_tenant`, `manage_account_tenant`, and `reset_password_tenant` within assigned tenant(s) only. Operators cannot create or manage accounts in other tenants or assign platform-wide Admin/Operator roles.
+- Teacher: `create_account_tenant` and `reset_password_tenant` only for Parent/Student accounts in their tenant; `add_question_tenant`; and `view_result_tenant` restricted to students/classes assigned to the teacher.
+- Parent: `create_linked_student_account` and `view_result_tenant` only for their own verified, linked child or children.
+- Student: `do_test_tenant` and `view_result_tenant` restricted to their own tests and results.
+
+Account creation, role assignment, and password-reset actions must be audited. Password reset initiates a secure reset flow; no role may view or retrieve a user's existing password. Parent account creation must verify the guardian-to-child relationship.
 
 ------------------------------------------------------------------
 SECRETS MANAGEMENT
@@ -446,6 +471,10 @@ Requirements:
 - Minimize stored personal data
 - Encrypt sensitive data at rest
 - Encrypt data in transit using HTTPS/TLS
+- On account closure/deletion, revoke sessions and immediately block normal access to the account and associated tenant data.
+- Archive accounts, answers, saved prompts/question text, and learning history for `ARCHIVE_RETENTION_DAYS` (default 30 days; configurable).
+- At expiry, permanently delete or irreversibly anonymize archived records. Archived data is not used for AI requests or dashboards.
+- Audit archive, restore, and purge actions, and document archive expiry from backups.
 
 Prepare architecture for compliance with:
 
@@ -469,6 +498,16 @@ Include:
 - Security headers validation
 
 Provide sample security test cases.
+
+Required authorization/session cases:
+
+- A parent cannot access an unlinked child.
+- A teacher cannot access an unassigned student.
+- A student cannot access another student's records.
+- Tenant-scoped accounts cannot access resources in another tenant.
+- Expired/revoked sessions and sessions with revoked roles or tenant memberships fail.
+- Missing, invalid, foreign-origin, or replayed CSRF tokens fail on login and state-changing operations.
+- Role changes, account closure, archive expiry, and tenant membership changes enforce the new access state.
 
 ------------------------------------------------------------------
 SECURE DEVELOPMENT REQUIREMENTS
@@ -516,17 +555,36 @@ Capabilities:
 - Generate similar questions
 - Assign question sets
 - View student progress
+- Create Parent and Student accounts within their tenant.
+- Initiate password resets for those accounts within their tenant.
 
-2. Parent
+2. Admin
+
+Capabilities:
+
+- Manage tenant organizations, accounts, and roles across all tenants.
+- Initiate password resets across tenants.
+- No routine access to student learning records; exceptional access is authorized and audited.
+
+3. Operator
+
+Capabilities within assigned tenant(s) only:
+
+- Create, update, and deactivate accounts.
+- Manage tenant-scoped roles and initiate password resets.
+- Cannot manage accounts in another tenant or assign platform-wide Admin/Operator roles.
+
+4. Parent
 
 Capabilities:
 
 - Login
+- Create or access an account only for their own verified, linked child or children.
 - View child progress
 - View strengths and weaknesses
 - Review explanations
 
-3. Student
+5. Student
 
 Capabilities:
 
@@ -535,6 +593,7 @@ Capabilities:
 - Request hints
 - View explanations
 - Track progress
+- Take tests and view their own results only.
 
 ==================================================================
 PHASE 1 QUESTION INPUT
@@ -928,9 +987,15 @@ DATABASE DESIGN
 
 Create schema for:
 
+Tenants/Organizations
+
 Users
 
 Roles
+
+Tenant Memberships and Tenant-Scoped Permissions
+
+External Identities (Provider and Stable Subject)
 
 Teachers
 
@@ -955,6 +1020,10 @@ Mastery Levels
 Sessions
 
 Performance Analytics
+
+Archived account and tenant-owned record status, archive timestamp, and purge-after timestamp.
+
+Every tenant-owned record must be scoped to its tenant. A user may have memberships and different roles across multiple tenants.
 
 ==================================================================
 AI ABSTRACTION LAYER
@@ -989,6 +1058,28 @@ Switch providers through configuration.
 ==================================================================
 ADMIN REQUIREMENTS
 ==================================================================
+
+Admin:
+- Manage tenant organizations and accounts across all tenants.
+- Create accounts, assign tenant roles, and initiate password resets globally.
+- No routine access to student learning records; exceptional access must be time-limited and audited.
+
+Operator:
+- Manage accounts and initiate password resets only within assigned tenant(s).
+- Cannot assign platform-wide Admin or Operator roles.
+
+Teacher:
+- Create Parent and Student accounts and initiate password resets within their tenant.
+- View results only for assigned students/classes.
+
+Parent:
+- Create/access only accounts for their own verified, linked children.
+- View results only for linked children.
+
+Student:
+- Take tests and view only their own results.
+
+All roles and permissions are checked server-side and tenant-scoped.
 
 Environment Variables
 

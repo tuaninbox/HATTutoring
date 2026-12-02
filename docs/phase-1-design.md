@@ -1,0 +1,367 @@
+# AI Tutor — Phase 1 Design
+
+Status: **proposed; approval required before implementation**  
+Scope: system architecture, security design and threat assessment, database ERD, API contract, folder structure, and implementation roadmap. This document describes designs only; it does not define production implementation.
+
+## 1. Scope and assumptions
+
+Phase 1 covers design for the full initial product, including the later implementation phases in `development-process.md`. The first release is a self-hosted Docker Compose deployment with Next.js 15, Python 3.12+/FastAPI, PostgreSQL, and OpenAI. It supports pasted text questions and Year 1–12 profiles. Image/PDF upload, OCR, OIDC, MFA, and cloud deployment are extension points, not Phase 1 implementation.
+
+Requirements and assumptions used in this proposal:
+
+- The application supports multiple tenant organizations within one deployment. Every tenant-owned resource and permission is tenant-scoped; cross-tenant access is denied by default.
+- A user account can belong to multiple tenants and have different roles in each. Platform Admin permissions are distinct from tenant-scoped Operator, Teacher, Parent, and Student permissions.
+- Students are represented by a tenant-scoped `Student` profile linked to a user account. Guardian links and teacher/class assignments are explicit, revocable relationships within the same tenant.
+- Question set content, student answers, generated learning content, and progress are private educational data. Store only information needed for learning and administration.
+- The AI provider is an external processor. Only the minimum required prompt context is sent; personally identifying details are excluded unless a later approved feature requires them.
+- User-facing times are localized; persisted timestamps use UTC.
+
+## 2. System architecture
+
+```mermaid
+flowchart LR
+  Browser[Student / Parent / Teacher / Admin browser]
+  Next[Next.js 15 web app<br/>UI, validation, same-origin BFF]
+  API[FastAPI application<br/>identity, authorization, API, services]
+  DB[(PostgreSQL<br/>tenant-scoped, FastAPI-owned schema)]
+  AI[AIProvider interface]
+  OpenAI[OpenAI API]
+  Logs[Structured logs / audit events]
+  Ops[Docker Compose on Linux<br/>TLS reverse proxy]
+
+  Browser -->|HTTPS; session cookie + CSRF| Next
+  Next -->|private service network; forwards session + CSRF| API
+  API -->|SQLAlchemy; Alembic owned here| DB
+  API --> AI --> OpenAI
+  API --> Logs
+  Ops -. hosts .-> Next
+  Ops -. hosts .-> API
+  Ops -. hosts .-> DB
+```
+
+**Trust boundaries and responsibilities**
+
+- The browser is untrusted. Client-side state and validation are for usability only.
+- Next.js renders the interface, performs client-side schema checks where useful, and acts as a same-origin backend-for-frontend (BFF) proxy. It does not connect to PostgreSQL, make authorization decisions, or hold provider secrets.
+- FastAPI is the only application-data API and sole owner of the application schema. It authenticates each protected request, derives the active tenant from a validated membership, authorizes against platform/tenant roles and resource relationships, validates input, applies business rules, and calls repositories/services.
+- SQLAlchemy repositories are accessed through service/use-case dependencies. Alembic migrations are created and run only by the FastAPI deployment process.
+- AI work is invoked through typed service classes and an `AIProvider` interface. Controllers do not call model APIs. Provider selection is configuration-driven; OpenAI is initial, Claude is a future adapter.
+- PostgreSQL is private to the service network and is not published to the host. The deployment edge terminates TLS and applies security headers and request limits.
+
+**Trade-off:** a same-origin BFF and opaque cookie session avoids exposing bearer tokens to JavaScript and avoids browser CORS complexity. It adds a proxy hop and requires careful cookie/CSRF forwarding. Direct browser-to-FastAPI access was considered but is not allowed by the current deployment boundary.
+
+## 3. Browser-to-FastAPI authentication proposal
+
+Required contract: **FastAPI is the session authority and cookie issuer; Next.js is the only browser-reachable service and relays same-origin requests/cookies without interpreting identity. FastAPI is private to the service network.**
+
+1. The browser requests a CSRF token from a same-origin Next.js route. The BFF asks FastAPI to create a short-lived, one-use pre-auth challenge (proposed lifetime: five minutes). FastAPI returns the token and a separate `__Host-preauth` cookie; Next.js relays both.
+2. The browser posts credentials to the BFF with the pre-auth cookie and token in `X-CSRF-Token`. The BFF forwards the request, only the required cookies/headers, and the original `Origin` to FastAPI over the private service network.
+3. FastAPI validates the challenge-cookie/token pair, exact public `Origin`, rate limits, and credentials. On success it consumes the challenge, creates a cryptographically random opaque session ID, stores only its hash plus user, creation, expiry, revocation, and rotation metadata, and returns a `Set-Cookie` header for `__Host-session`.
+4. FastAPI issues both cookies at their respective flow steps: `__Host-preauth` during challenge creation and `__Host-session` after successful login. Next.js transparently relays each `Set-Cookie` header without combining or dropping multiple values. With no `Domain` attribute, the browser scopes them to the public app host. Both cookies use `Secure`, `HttpOnly`, `Path=/`, no `Domain`, and `SameSite=Lax`; the pre-auth challenge expires after five minutes. Auth responses use `Cache-Control: no-store`.
+5. After login, FastAPI issues a new session-bound CSRF token. The BFF relays it to the same-origin browser, which keeps it in memory and sends it in `X-CSRF-Token` for state-changing requests. The browser sends the session cookie only to Next.js; the BFF forwards the session cookie, CSRF token where required, and original `Origin` to FastAPI.
+6. FastAPI validates the session and CSRF protections before authorization on every protected operation, using current platform/tenant role grants, active tenant membership, and active resource relationships. Logout requires CSRF validation, revokes the session, and expires the session cookie. Session IDs are rotated after authentication and privilege changes.
+
+The BFF must not cache authenticated responses, strip required CSRF or `Set-Cookie` headers, or treat its own state as proof of identity. It forwards only an explicit header allowlist and never trusts caller-supplied user, role, or tenant identity headers. FastAPI validates `Origin` against the configured public origin and trusts forwarded network headers only from the known proxy/BFF. No browser route exposes FastAPI directly; CORS is not needed for browser API access.
+
+**Unresolved authentication decisions requiring approval:**
+
+1. The same-origin Next.js BFF and private FastAPI topology are required. Confirm reverse-proxy routing and trusted-proxy configuration before deployment.
+2. `SameSite=Lax` is the proposed cookie policy. Idle/absolute session lifetimes, concurrent-session policy, and reauthentication intervals still require approval.
+3. Define account lockout thresholds/duration and recovery/reset process, including whether email delivery is available. No email identity or recovery channel is specified in the requirements.
+4. Define the invitation/account-provisioning and verified guardian-link/consent workflow. Parent/student accounts must not be linked based on an unverified claim.
+
+## 4. Security architecture and threat assessment
+
+### Required control design
+
+| Area | Proposed controls |
+|---|---|
+| Authentication | Argon2 password hashes; generic login failures; IP and account throttling; progressive lockout; opaque random server-side sessions; rotation, expiry, revocation; secure cookie; CSRF token and origin checks; MFA-ready identity/session model; future OIDC identity mapping. Never log credentials or session identifiers. |
+| Authorization | Deny by default. FastAPI checks platform or tenant-scoped role grants, active tenant membership, and resource relationships for every operation and resource. Query scoping is applied in repositories/services, not client filters. Admin account administration is separate from learning records; exceptional support access requires explicit grant, reason, short expiry, and audit event. |
+| Data protection | TLS at edge and service links where applicable; DB private network; encrypted disks/backups; secrets from deployment environment/secret store, never images or frontend bundles; rotation process; minimal personal data; archive closed/deleted data for configurable `ARCHIVE_RETENTION_DAYS` (default 30), then purge/anonymize; redacted structured logs. |
+| Web/API | Pydantic server validation and bounded request sizes; parameterized SQLAlchemy statements; output encoding; CSP and security headers; no unsafe HTML rendering; rate limits by IP/user/tenant/operation; generic external errors and correlated internal logs; dependency/container/secret scanning in delivery pipeline. |
+| AI safety | Typed `AIProvider` and service layer; isolated system/developer/user prompt sections; user content delimited and treated as untrusted; no tools or secret access for model; input/output checks; strict structured output schema and size limits; confidence/quality checks; bounded retries/timeouts/token and cost limits; audit metadata without storing unnecessary prompt PII. |
+| Future uploads | Not enabled in Phase 1. Before enabling: extension/MIME/magic-byte agreement, size limits, randomized object names, isolated storage, malware scanning, safe parsers with DTD/external entities disabled, outbound URL allowlists and private/metadata IP blocking. |
+| Operations | TLS reverse proxy, least-privilege containers, non-root runtime, DB backups and restore procedure, health checks, audit-log retention/access policy, security updates, alerting for repeated login failures, authorization denials, and AI spend anomalies. |
+
+### Threat assessment
+
+| Threat / abuse case | Impact | Main mitigations | Residual question |
+|---|---|---|---|
+| Credential stuffing, brute force, account enumeration | Account takeover, student data exposure | Generic errors, IP/account throttling, Argon2, lockout, audit alerts | Thresholds and account recovery remain to be specified. |
+| Session theft, fixation, CSRF | Impersonation or unwanted changes | Secure HttpOnly cookie; session rotation/revocation; CSRF token; origin checks; TLS; CSP | Final cookie topology/lifetimes need approval. |
+| Broken object-level authorization / IDOR | A parent sees another child; teacher sees unrelated class or tenant | Tenant-scoped queries and composite relationships; deny-by-default checks per resource; authorization tests in later phase; audit denials | Define support access workflow and assignment lifecycle. |
+| Admin overreach or compromised admin | Broad account control and potential record exposure | Admin role excludes routine learning records; separate audited, time-limited support grant | Define who may approve exceptional access and what reason codes apply. |
+| XSS in pasted/generated content | Session actions or user deception | React escaping; no unsafe HTML; sanitize rich text if introduced; CSP; HttpOnly cookie | Decide whether Markdown/rich text is needed. |
+| SQL injection / malformed inputs | Data disclosure or modification | Pydantic validation, parameterized SQLAlchemy, least-privilege DB account | None beyond implementation review. |
+| Prompt injection in sample question or student answer | Unsafe, misleading, or instruction-overriding output | Prompt separation/delimiters, no model tools, safety validation, schema checks, bounded output, human-reviewed templates | Define moderation policy and escalation for unsafe content. |
+| Hallucinated or incorrect educational feedback | Student confusion or harm to learning | Typed outputs, answer/evaluation checks, confidence handling, age-appropriate templates, teacher oversight for generated sets | Define when low-confidence results should abstain or regenerate. |
+| AI provider outage or cost abuse | Service disruption or unexpected spend | Per-user/IP AI quotas, request limits, timeouts, bounded tokens, circuit breaker, spend monitoring | Set quotas and budget thresholds. |
+| Sensitive data in prompts/logs/backups | Privacy breach | Data minimization, omit identifiers from prompts, redact logs, encrypted storage/backups, retention controls | Approve retention/deletion and provider data-processing settings. |
+| SSRF/XXE/malicious files | Internal service access or parser compromise | No uploads or arbitrary URL fetch in Phase 1; apply required allowlist/parser controls before future feature | Reassess before uploads/OCR/integrations. |
+| Supply-chain or host compromise | Application or data compromise | Locked dependencies, scanning, minimal images, non-root containers, secret rotation, patching, backups | Define operational owner and update cadence. |
+
+### Mandatory authorization, session, and archive acceptance tests
+
+- A user from Tenant A cannot list, read, modify, or infer resources belonging to Tenant B, even when they substitute a valid resource ID or tenant ID.
+- Admin can manage tenant organizations and accounts across tenants but cannot read learning records through ordinary admin permissions. Any exceptional support access requires an approved, expiring grant and audit event.
+- Operator account creation, management, and password-reset initiation work only in assigned tenants, cannot grant platform Admin/Operator roles, and do not grant learning-record access.
+- Teacher can create Parent/Student accounts and initiate their password resets only within the teacher's tenant; learning results remain limited to assigned students/classes.
+- Parent cannot read an unlinked child's data or create/access an account for a child whose guardian link is not verified.
+- Student cannot access another student's profile, tests, answers, or results.
+- OIDC identity resolution uses `(provider, subject)`; changing or matching an email address alone never links accounts.
+- Missing, invalid, expired, wrong-origin, and replayed pre-auth CSRF challenges are rejected. Missing, invalid, or wrong-origin session-bound CSRF tokens are rejected for state-changing requests.
+- `__Host-preauth` and `__Host-session` cookies have the required attributes; session cookies are not exposed in JavaScript, URLs, logs, or persistent browser storage.
+- Expired/revoked sessions and sessions whose tenant membership or role was removed cannot continue protected operations.
+- Account closure immediately revokes sessions and blocks ordinary access. Associated account, answer, saved prompt, and learning-history data enters archive mode for the configured retention period; after expiry it is purged or irreversibly anonymized. Test the default and a non-default `ARCHIVE_RETENTION_DAYS` value.
+
+This is a design-stage assessment, not a penetration test or compliance determination. Threat model should be revisited when deployment topology, account recovery, data retention, and upload scope are decided.
+
+## 5. Database design
+
+The ERD below is conceptual; exact SQL types, indexes, deletion behavior, and migration ordering belong to implementation approval. All application tables are owned by FastAPI and migrated with Alembic.
+
+```mermaid
+erDiagram
+  TENANT ||--o{ TENANT_MEMBERSHIP : contains
+  USER ||--o{ TENANT_MEMBERSHIP : joins
+  TENANT_MEMBERSHIP ||--o{ TENANT_ROLE_GRANT : has
+  ROLE ||--o{ TENANT_ROLE_GRANT : assigned
+  USER ||--o{ PLATFORM_ROLE_GRANT : has
+  ROLE ||--o{ PLATFORM_ROLE_GRANT : assigned
+  ROLE ||--o{ ROLE_PERMISSION : includes
+  PERMISSION ||--o{ ROLE_PERMISSION : granted
+  USER ||--o{ EXTERNAL_IDENTITY : maps
+  USER ||--o{ AUTH_SESSION : owns
+  TENANT ||--o{ TEACHER : contains
+  TENANT ||--o{ PARENT : contains
+  TENANT ||--o{ STUDENT : contains
+  USER ||--o{ STUDENT : profile
+  USER ||--o{ TEACHER : profile
+  USER ||--o{ PARENT : profile
+  TENANT ||--o{ CLASS : contains
+  TEACHER ||--o{ TEACHER_CLASS : assigned
+  CLASS ||--o{ TEACHER_CLASS : taught_by
+  CLASS ||--o{ CLASS_STUDENT : enrolls
+  STUDENT ||--o{ CLASS_STUDENT : attends
+  PARENT ||--o{ PARENT_STUDENT : linked
+  STUDENT ||--o{ PARENT_STUDENT : guardian
+  TENANT ||--o{ QUESTION_SET : owns
+  TEACHER ||--o{ QUESTION_SET : creates
+  QUESTION_SET ||--|{ QUESTION : contains
+  QUESTION_SET ||--o{ SET_ASSIGNMENT : assigned
+  CLASS ||--o{ SET_ASSIGNMENT : receives
+  STUDENT ||--o{ SET_ASSIGNMENT : receives
+  QUESTION ||--o{ STUDENT_ANSWER : answered
+  STUDENT ||--o{ STUDENT_ANSWER : submits
+  STUDENT_ANSWER ||--o{ HINT_EVENT : requests
+  STUDENT_ANSWER ||--o| EXPLANATION : has
+  STUDENT ||--o{ PRACTICE_SESSION : practices
+  PRACTICE_SESSION ||--o{ STUDENT_ANSWER : contains
+  STUDENT ||--o{ PROGRESS_RECORD : tracks
+  PROGRESS_RECORD ||--o{ MASTERY_LEVEL : measures
+  USER ||--o{ AUDIT_EVENT : actor
+```
+
+**Entity notes**
+
+- `Tenant`: organization boundary. Tenant-owned rows carry `tenant_id`; related rows must reference records from the same tenant.
+- `User`: global login identity with a globally unique normalized username, password hash, status, and timestamps. One user may have memberships and different roles in multiple tenants.
+- `TenantMembership`: user-to-tenant membership and status. Tenant roles are granted through the membership and cannot be inferred from client input.
+- `Role`, `Permission`, `RolePermission`, `TenantRoleGrant`, `PlatformRoleGrant`: explicit permission catalog and role grants. `Admin` is a platform-scoped role; `Operator`, `Teacher`, `Parent`, and `Student` are tenant-scoped. Role changes are audited.
+- `ExternalIdentity`: unique `(provider, subject)` mapping to a user. Email is an attribute, not an external identity key. Account linking requires an authenticated, verified flow.
+- `Teacher`, `Parent`, `Student`: tenant-scoped profile records linked to a global `User`. A user can have more than one tenant profile. `Student` includes year level and minimal learning settings.
+- `Class`, `TeacherClass`, `ClassStudent`: tenant-scoped assignment/enrollment. Enforce tenant consistency on all references; direct teacher-to-student assignment remains optional.
+- `ParentStudent`: guardian-to-child link within a tenant, with status, relationship type if required, and provenance/approval metadata. Do not expose private family details to teachers.
+- `AuthSession`: hashed session identifier, user, active tenant where selected, created/last-seen/expiry/revocation, rotation linkage, and limited security metadata. Never persist raw cookie value.
+- `PreAuthChallenge`: hashed one-use challenge, issue/expiry/consumed timestamps and rate-limit context. Expire after five minutes; never persist the raw cookie or CSRF token.
+- `QuestionSet`: tenant, author, optional saved source sample, subject/topic/objective, year/difficulty, generation status, archive metadata, and timestamps. Source sample text is discarded after generation unless explicitly saved; any saved prompt/question text is archived with its tenant data.
+- `Question`: set, order, prompt, answer type, options/answer key/rubric and validated metadata. Restrict answer-key access to appropriate server operations.
+- `SetAssignment`: set assigned to a class or student, due/state metadata. Enforce exactly one target type per row.
+- `PracticeSession`: student, assigned set or practice context, start/end and state.
+- `StudentAnswer`: student, question, session, submitted answer, correctness/evaluation status, misconception category, attempt/time metadata. Do not use grades as the only learning signal.
+- `HintEvent` / `Explanation`: generated content, sequence/type, answer-attempt context, provider/model metadata, validation status. Store only what product analytics and learning history need.
+- `ProgressRecord` / `MasteryLevel`: topic-level aggregate and state (`Learning`, `Improving`, `Mastered`), supporting trend calculations and adaptive difficulty. Source answers remain the event record.
+- `AuditEvent`: actor, action, resource type/id, timestamp, outcome, reason/correlation ID. Avoid sensitive payloads and secrets.
+- Archive fields or a tenant-scoped archive record track archive time, actor, and purge-after time for accounts and associated content/history. Archived rows are unavailable to normal application operations.
+
+**Data design constraints:** use stable opaque IDs; UTC timestamps; foreign keys; globally unique normalized usernames; unique `(provider, subject)` external identities; tenant-scoped role grants; composite foreign keys or equivalent constraints preventing cross-tenant references; indexes for tenant/relationship scoping and student/topic/time queries; soft-archive accounts and associated data during retention; define purge/anonymization behavior before production. `ARCHIVE_RETENTION_DAYS` defaults to 30 and is configurable. Do not create an analytics table containing direct identifiers unless its purpose is approved.
+
+## 6. API contract (proposed v1)
+
+Base path: `/api/v1`. JSON request/response bodies use snake_case. IDs are opaque strings. Times are RFC 3339 UTC. All tenant-scoped resource routes use the `/tenants/{tenant_id}/` prefix. `tenant_id` is an untrusted selector: FastAPI verifies active membership and that every referenced resource belongs to that tenant. FastAPI is authoritative; all protected routes require a valid server-side session and operation/resource authorization. Errors use a stable envelope: `{"error":{"code":"...","message":"...","request_id":"..."}}`; validation details are safe and bounded. No stack traces are returned.
+
+| Method and path | Access | Purpose / key contract |
+|---|---|---|
+| `POST /auth/login` | Public, pre-auth CSRF + origin checks, throttled | Requires `__Host-preauth` and `X-CSRF-Token`; `{username,password}`. On success FastAPI returns `Set-Cookie: __Host-session` and a session-bound CSRF token; generic failure response. |
+| `POST /auth/logout` | Authenticated + session-bound CSRF | Revokes current session and returns an expired `__Host-session` cookie. |
+| `GET /auth/me` | Authenticated | Current user ID and active tenant memberships/roles; membership details do not themselves grant access to tenant resources. |
+| `GET /auth/csrf` | Public pre-auth bootstrap or authenticated bootstrap | Without a session, creates a short-lived one-use pre-auth challenge and returns token plus `Set-Cookie: __Host-preauth`; with a session, returns/rotates a session-bound CSRF token. |
+| `GET /tenants` | Authenticated; Admin may list all, other users only their memberships | Returns tenants the caller is allowed to select. |
+| `POST /tenants` | Admin | Creates a tenant and initial Operator membership; records an audit event. |
+| `GET /tenants/{tenant_id}/users` | Admin; Operator within assigned tenant | Minimal account/role listing for account management; never returns learning records. |
+| `POST /tenants/{tenant_id}/users` | Admin, assigned Operator, or Teacher in that tenant | Creates an account. Operator may assign only permitted tenant roles; Teacher may create Parent/Student accounts only. Parent child-account creation uses a separate verified-link flow. |
+| `PATCH /tenants/{tenant_id}/users/{user_id}` | Admin or assigned Operator | Updates allowed account fields/status; every role grant and account action is audited. Teacher account actions are restricted to the dedicated create/reset operations. |
+| `POST /tenants/{tenant_id}/users/{user_id}/password-reset` | Admin; assigned Operator; Teacher for Parent/Student accounts in same tenant | Initiates a secure reset flow; never exposes or sets a readable password. Revoke relevant sessions when reset completes. |
+| `POST /tenants/{tenant_id}/students/account` | Parent with a verified guardian relationship | Creates/accesses an account only for that parent's own linked child; does not permit arbitrary role assignment. |
+| `POST /tenants/{tenant_id}/users/{user_id}/archive` | Account owner, verified Parent for linked child, Admin, or assigned Operator | Immediately revokes sessions and archives account-associated tenant data. |
+| `POST /tenants/{tenant_id}/users/{user_id}/restore` | Admin or assigned Operator; verified Parent for linked child where policy allows | Restores an archive only within its retention window and tenant scope; audit the action. |
+| `GET /tenants/{tenant_id}/classes` / `POST /tenants/{tenant_id}/classes` | Teacher scoped / Admin or Operator as defined | List assigned classes or create a class in the authorized tenant; no unrelated classes. |
+| `POST /tenants/{tenant_id}/question-sets/analyze` | Teacher | Analyze pasted sample; returns subject/topic/subtopic, objective, skills, suggested year/difficulty. Does not persist unless approved in create flow. |
+| `POST /tenants/{tenant_id}/question-sets` | Teacher | Create set and generate requested count (bounded 1–20); returns set, questions, generation status. |
+| `GET /tenants/{tenant_id}/question-sets/{set_id}` | Author/assigned teacher; student only when assigned and in practice context | Returns fields allowed to caller; never leaks answer keys to student before appropriate point. |
+| `POST /tenants/{tenant_id}/question-sets/{set_id}/assignments` | Author/authorized teacher | Assign to own tenant class or permitted student; relationship checked on every target. |
+| `GET /tenants/{tenant_id}/assignments` | Teacher/Student, scoped | Teacher sees own assignment scope; student sees own assignments. |
+| `POST /tenants/{tenant_id}/practice-sessions` | Student | Starts practice for an assigned set or permitted practice context in the active tenant. |
+| `POST /tenants/{tenant_id}/practice-sessions/{session_id}/answers` | Owning student | Submit typed answer; returns correctness/feedback and misconception-aware response. Idempotency key recommended for retries. |
+| `POST /tenants/{tenant_id}/answers/{answer_id}/hints` | Owning student | Request next progressive hint; bounded sequence and rate. Hint 1 cannot reveal full answer. |
+| `POST /tenants/{tenant_id}/answers/{answer_id}/explanation` | Owning student; scoped teacher/parent read separately | Generate/retrieve age-appropriate explanation; response schema and safety validation applied. |
+| `GET /tenants/{tenant_id}/students/{student_id}/progress` | Student self; linked parent; assigned teacher | Relationship-scoped summary; response fields differ by role, with no family-private data to teachers. |
+| `GET /tenants/{tenant_id}/dashboards/teacher` | Teacher | Counts and learning aggregates limited to assigned students/classes. |
+| `GET /tenants/{tenant_id}/dashboards/parent/{student_id}` | Linked parent | Child progress and suggested practice only for active linked child. |
+| `GET /tenants/{tenant_id}/dashboards/student` | Student | Own learning summary. |
+
+Proposed API conventions: pagination for collections; explicit field allowlists; no mass assignment; request IDs for log correlation; optimistic concurrency for sensitive updates if needed; per-user/IP/tenant and AI-operation quotas. OpenAPI is generated from FastAPI schemas during implementation. Tenant selection never substitutes for membership/resource checks. Final status codes, payload schemas, pagination format, and generation sync/async behavior are Phase 2/3 contract refinements.
+
+## 7. AI provider contract, data handling, and usage limits
+
+Status: **proposed baseline; review and approve before Phase 3**.
+
+### Typed provider contract
+
+The application defines provider-neutral Pydantic request and response models. Provider SDK types and raw responses must not escape the provider adapter. Each operation has a distinct request and result type:
+
+| Operation | Typed request | Typed result |
+|---|---|---|
+| `analyze_question` | Sample text, optional requested subject/year level, locale, schema version, and request ID | Subject, topic, subtopic, learning objective, required skills, suggested year/difficulty, and confidence |
+| `generate_questions` | Validated analysis, requested count (1–20), year level, difficulty, locale, schema version, and idempotency key | Ordered generated questions with answer type, options where applicable, and a server-only answer key/rubric |
+| `generate_hint` | Question, student answer/attempt context, hint index (1–2), year level, locale, schema version, and request ID | Hint text, hint index, and a validation flag indicating whether it reveals the final answer |
+| `generate_explanation` | Question, student answer, relevant answer/rubric, year level, locale, schema version, and request ID | Age-appropriate feedback and ordered explanation steps |
+| `evaluate_answer` | Question, answer type, student answer, answer key/rubric, year level, locale, schema version, and request ID | Correctness (`correct`, `partially_correct`, `incorrect`, or `uncertain`), confidence, optional misconception code, and feedback |
+| `detect_misconception` | Question, student answer, answer key/rubric, year level, locale, schema version, and request ID | Optional misconception code, confidence, and a teaching-oriented explanation |
+
+Requests sent to a provider must not include account IDs, names, email addresses, session identifiers, role grants, or tenant identifiers. The service layer retains those identifiers for authorization and quota accounting; the provider receives only the educational context needed for the operation.
+
+All responses must validate against the operation's strict schema, with bounded text/list lengths and no unknown fields. Separate student-visible question data from answer keys/rubrics; student-facing API responses must not include answer keys before the learning flow permits disclosure. A provider result records the validated result, provider/model identifier, schema version, latency, token usage when available, and provider request ID. Raw provider payloads are not part of the application contract.
+
+### Typed failures and retry behavior
+
+| Failure code | Retry behavior | Application behavior |
+|---|---|---|
+| `invalid_request` | Never | Reject before provider call; return a safe validation error. |
+| `provider_configuration` | Never | Fail closed, alert the operator, and return a generic service error. |
+| `provider_rate_limited` | At most once, only when `Retry-After` fits the operation deadline | Respect the provider delay; otherwise return a retryable service error. |
+| `provider_timeout` / `provider_unavailable` | At most one bounded retry with jitter for an idempotent operation | Enforce a per-operation deadline; do not leave requests or jobs running indefinitely. |
+| `invalid_provider_output` | At most one schema-repair retry, counting against the same retry limit | Reject if still invalid; never pass malformed output to users or persistence. |
+| `safety_refusal` | Never automatically retry or switch provider | Return a safe refusal/alternative flow and record a non-sensitive outcome. |
+| `usage_budget_exceeded` | Never | Reject before dispatch where possible; notify the user without exposing internal budget details. |
+
+The API maps failures to stable application error codes and request IDs; provider error bodies, prompts, credentials, and stack traces are never returned to clients. Retrying a generation must reuse an idempotency key so the application does not create duplicate question sets. Automatic OpenAI-to-Claude failover is disabled unless both providers have been approved for the same data-handling policy.
+
+### Data handling
+
+- Treat sample questions, student answers, and generated explanations as sensitive educational data.
+- Minimize provider input. Remove direct identifiers and credentials; detect or reject content that appears to contain unnecessary personal or sensitive information. Do not send names, contact details, exact dates of birth, account/session IDs, or tenant IDs.
+- Before production, approve the provider's data-processing terms, subprocessors, processing region, retention behavior, and model-training settings. Disable provider training on submitted content where the provider offers that control. Do not send child data until privacy review and required consent decisions are complete.
+- Do not log prompts, student answers, raw provider responses, session values, or secrets. Usage/audit records may contain operation, pseudonymous actor/tenant references, provider/model, token counts, estimated cost, latency, outcome, and request ID.
+- Do not persist raw provider request/response payloads. Proposed default: discard the original sample text after generation unless a teacher explicitly saves it as part of a question set. Persist only generated learning content and student history required by the product.
+- On tenant membership closure, revoke access to that tenant and immediately deny ordinary access to its associated records; retain other active tenant memberships. On global account closure, revoke all sessions and archive all memberships and associated tenant records.
+- Archive the closed account/membership and associated answers, saved prompts/question text, and learning history for `ARCHIVE_RETENTION_DAYS` (default 30, configurable). Do not use archived data for AI requests, dashboards, or normal operations. At expiry, permanently delete or irreversibly anonymize it. Audit archive, restore, and purge actions; document the separate backup-expiry window.
+
+### Usage limits
+
+Proposed pilot defaults, enforced by FastAPI and configurable per tenant, with an additional deployment-wide safety cap:
+
+- Maximum 20 generated questions per request, matching product scope.
+- Maximum 10 question-generation operations per teacher per tenant per hour.
+- Maximum 60 student AI interactions per student per tenant per hour.
+- Apply additional IP-level abuse limits and per-tenant concurrency limits. Every tenant must have a configured monthly AI spend/token budget before provider calls are enabled.
+- Alert the tenant Operator at 80% of the configured monthly budget; reject new AI work at 100%. Also enforce a deployment-wide cap. Any budget increase/override is authorized and audited.
+- Configure and enforce operation-specific input/output token ceilings and deadlines before enabling each provider operation. Reject oversize requests rather than silently truncating educational content.
+- Permit at most one retry per logical operation, shared across transient and schema-repair retries. Count retries against quotas and spend.
+
+These are initial pilot values, not a production SLA or fixed vendor-price estimate. Review them using observed classroom demand, provider pricing, and load tests before launch.
+
+## 8. Proposed folder structure
+
+```text
+.
+├── apps/
+│   └── web/                         # Next.js UI and same-origin BFF routes
+│       ├── app/
+│       ├── components/
+│       ├── features/
+│       ├── lib/                      # API client, schemas, UI helpers
+│       └── public/
+├── services/
+│   └── api/                          # FastAPI sole application-data service
+│       ├── alembic/                  # migrations owned/run by API
+│       ├── app/
+│       │   ├── api/v1/               # routers, dependencies, request/response schemas
+│       │   ├── core/                 # config, security, logging, errors
+│       │   ├── domain/               # entities, policies, interfaces
+│       │   ├── services/             # use cases and required AI services
+│       │   ├── repositories/         # SQLAlchemy persistence adapters
+│       │   ├── models/               # SQLAlchemy models
+│       │   ├── schemas/              # Pydantic contracts
+│       │   ├── ai/                   # AIProvider, OpenAI adapter, validators
+│       │   ├── prompts/              # versioned centralized templates
+│       │   └── main.py
+│       └── tests/                    # added in implementation phases
+├── infra/
+│   ├── docker/                       # service Dockerfiles and deployment config
+│   └── proxy/                        # TLS reverse-proxy template/config
+├── docs/                             # requirements, decisions, design, operations
+├── .env.example                      # names/placeholders only; no secrets
+├── compose.yaml                      # local/self-hosted service topology
+└── README.md
+```
+
+Folder boundaries are proposals; keep domain policies independent from FastAPI/SQLAlchemy details where practical. The browser receives only public configuration. Prompt templates contain no credentials or user data.
+
+## 9. Implementation roadmap
+
+1. **Approval and decision closure:** approve this design; decide auth topology, session policy, account provisioning/recovery, privacy retention, school tenancy, support access, and AI quotas.
+2. **Phase 2 — base framework and authentication:** repository structure, Compose/dev configuration, configuration/logging/error foundations, tenant-aware schema/migrations, local login/session/CSRF, tenant memberships and role/permission management, account lifecycle, archive/purge policy, relationship authorization primitives, audit events, and cross-tenant authorization tests.
+3. **Phase 3 — AI abstraction:** typed provider interface and required services, OpenAI adapter, centralized prompts, output schema/safety validation, per-tenant and deployment-wide rate/cost controls, provider configuration and AI audit metadata.
+4. **Phase 4 — question generation and student practice:** analyze sample, create question sets, assignments, practice sessions, typed answers, hints/explanations, resource-level access controls.
+5. **Phase 5 — adaptive learning and dashboards:** misconception remediation, progress/mastery calculations, difficulty adjustment, parent/teacher/student views and aggregates.
+6. **Phase 6 — security review, verification, deployment:** threat-model update, unit/integration/E2E/security testing, dependency/SAST/secret/container scans, restore test, Linux deployment guide/checklist, operational monitoring and hardening.
+
+Each phase should have reviewable acceptance criteria and migrations/API changes documented. No phase should bypass FastAPI as the data boundary or the service-layer AI rules.
+
+## 10. Availability, backup, recovery, and operations ownership
+
+Proposed baseline for the initial single-host Docker Compose deployment; approve or revise before production:
+
+- **Availability:** no contractual SLA for the initial self-hosted release. Set a 99.0% monthly operational objective for the core web/API service, excluding planned maintenance, measured with an external synthetic health check. Track AI-provider availability separately so a provider outage is reported as degraded AI functionality rather than total application downtime. A single-host Compose deployment does not provide high availability.
+- **Backups:** encrypted PostgreSQL backups at least daily, copied off the application host, with 30-day retention. Keep backup credentials separate from the application host's ordinary runtime secrets. Monitor backup completion and alert on missed backups.
+- **Recovery targets:** proposed maximum RPO of 24 hours and RTO of 8 business hours for the initial release. RPO is the maximum acceptable data loss; RTO is the target time to restore service. If these targets are not acceptable for student learning records, increase backup frequency and/or add PostgreSQL WAL archiving before launch.
+- **Restore testing:** perform and record a restore test at least quarterly and before major production changes. Verify application startup, database integrity, and access controls after restore. A backup that has not been restore-tested is not considered verified.
+- **Operations owner:** each deployment must name a primary operations owner and a backup before production. The owner is accountable for monitoring/incident response, OS/container patching, TLS and secret rotation, backup verification and restore tests, capacity, deployment-wide AI budget configuration, and communicating outages. Tenant Operators manage their own tenant's accounts and tenant AI budget; they do not replace the deployment operations owner.
+- **Production gate:** do not launch until the named owners, alert destinations, backup location, restore procedure, and accepted availability/RPO/RTO targets are recorded. Store backups encrypted and apply the approved retention/deletion policy to backup expiry.
+
+## 11. Unresolved decisions and assumptions register
+
+| ID | Decision / question | Current design assumption | Needed before |
+|---|---|---|---|
+| D1 | Browser authentication and CSRF flow | Same-origin Next.js BFF; FastAPI private and authoritative for sessions, CSRF validation, identity, and authorization. Five-minute one-use pre-auth challenge; exact idle/absolute session lifetimes remain open. | Required for Phase 2 |
+| D2 | Public routing, cookie forwarding, and trusted proxy headers | Only Next.js is browser-reachable; FastAPI is private. FastAPI issues `__Host-` cookies and BFF relays them; exact reverse-proxy config must be verified. | Phase 2 / deployment |
+| D3 | Session idle/absolute expiry, concurrent sessions, and reauthentication | Cookies use `Secure`, `HttpOnly`, `Path=/`, no `Domain`, `SameSite=Lax`; session lifetime values TBD. | Phase 2 |
+| D4 | Account invitation, creation, and password recovery delivery | Role-specific account creation is defined in requirements; verified delivery channel and recovery workflow remain unspecified. | Phase 2 |
+| D5 | Guardian-child linking and student consent/age handling | Parent account creation requires a verified guardian relationship; verification and consent workflow remains to be designed. | Phase 2 |
+| D6 | Tenant model and cross-tenant boundaries | Multiple tenants in one deployment are required. Tenant isolation, tenant memberships, and tenant-scoped permissions are mandatory in the initial schema. | Required for Phase 2 |
+| D7 | Retention, account deletion, answer/prompt retention, backups, data residency | Archive for configurable `ARCHIVE_RETENTION_DAYS` (default 30), then delete/anonymize; archive and backup expiry behavior must be tested. | Before production / privacy review |
+| D8 | Exceptional support access approver, reason codes, duration, audit review | Explicit time-limited audited grant. | Before admin/support functions |
+| D9 | AI provider data handling, region, allowed model version, retention settings | Proposed controls are in Section 7; legal/privacy approval and provider configuration remain required. | Phase 3 / vendor review |
+| D10 | AI quota, retry/circuit-breaker values, low-confidence abstention policy | Proposed per-tenant pilot quotas and one-retry limit are in Section 7; confirm after demand and cost review. | Phase 3 |
+| D11 | Question generation synchronous or job-based; expected latency/volume | Start with bounded request; async job may be introduced if latency warrants. | Phase 3/4 |
+| D12 | Whether original sample text and full prompts/outputs are persisted | Never persist raw provider payloads; discard source sample unless explicitly saved. Saved prompts/question text and learning history are archived for the configured retention period. | Phase 3/4 |
+| D13 | Direct teacher-to-student assignment in addition to classes | Class assignment primary; direct relation may be added. | Phase 4 |
+| D14 | Exact answer-key/rubric representation and free-text evaluation policy | Typed question kinds and server-controlled answer keys. | Phase 4 |
+| D15 | Observability provider, audit retention/access and alert thresholds | Structured redacted logs and append-oriented audit records; select provider, retention, and destinations before production. | Phase 2/6 |
+| D16 | Availability target, backup RPO/RTO and disaster recovery owner | Proposed in Section 10: no SLA, 99.0% monthly objective, 24-hour RPO, 8-business-hour RTO, daily off-host backups, and named primary/backup operators. Approval required. | Before production |
+
+## 12. Architecture decision log
+
+See [architecture-decisions.md](architecture-decisions.md) for the decision summary and alternatives. The decisions in this proposal remain provisional until approval.
