@@ -1,6 +1,6 @@
 # AI Tutor — Phase 1 Design
 
-Status: **proposed; approval required before implementation**  
+Status: **approved as the Phase 2 design baseline; unresolved decisions remain subject to the gates below**
 Scope: system architecture, security design and threat assessment, database ERD, API contract, folder structure, and implementation roadmap. This document describes designs only; it does not define production implementation.
 
 ## 1. Scope and assumptions
@@ -321,7 +321,7 @@ Folder boundaries are proposals; keep domain policies independent from FastAPI/S
 
 ## 9. Implementation roadmap
 
-1. **Approval and decision closure:** approve this design; decide auth topology, session policy, account provisioning/recovery, privacy retention, school tenancy, support access, and AI quotas.
+1. **Phase 2 kickoff and decision closure:** this design is approved as the Phase 2 baseline. Before implementing the affected features, decide auth topology, session policy, account provisioning/recovery, privacy retention, school tenancy, and support access. Confirm AI quotas before Phase 3.
 2. **Phase 2 — base framework and authentication:** repository structure, Compose/dev configuration, configuration/logging/error foundations, tenant-aware schema/migrations, local login/session/CSRF, tenant memberships and role/permission management, account lifecycle, archive/purge policy, relationship authorization primitives, audit events, and cross-tenant authorization tests.
 3. **Phase 3 — AI abstraction:** typed provider interface and required services, OpenAI adapter, centralized prompts, output schema/safety validation, per-tenant and deployment-wide rate/cost controls, provider configuration and AI audit metadata.
 4. **Phase 4 — question generation and student practice:** analyze sample, create question sets, assignments, practice sessions, typed answers, hints/explanations, resource-level access controls.
@@ -364,4 +364,4 @@ Proposed baseline for the initial single-host Docker Compose deployment; approve
 
 ## 12. Architecture decision log
 
-See [architecture-decisions.md](architecture-decisions.md) for the decision summary and alternatives. The decisions in this proposal remain provisional until approval.
+See [architecture-decisions.md](architecture-decisions.md) for the decision summary and alternatives. The Phase 1 baseline is approved; the unresolved decisions in Section 11 remain open and must be closed by their stated phase or production gates.
