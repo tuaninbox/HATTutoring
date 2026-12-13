@@ -63,12 +63,15 @@ Required contract: **FastAPI is the session authority and cookie issuer; Next.js
 
 The BFF must not cache authenticated responses, strip required CSRF or `Set-Cookie` headers, or treat its own state as proof of identity. It forwards only an explicit header allowlist and never trusts caller-supplied user, role, or tenant identity headers. FastAPI validates `Origin` against the configured public origin and trusts forwarded network headers only from the known proxy/BFF. No browser route exposes FastAPI directly; CORS is not needed for browser API access.
 
-**Unresolved authentication decisions requiring approval:**
+**Approved authentication, session, and recovery decisions:**
 
-1. The same-origin Next.js BFF and private FastAPI topology are required. Confirm reverse-proxy routing and trusted-proxy configuration before deployment.
-2. `SameSite=Lax` is the proposed cookie policy. Idle/absolute session lifetimes, concurrent-session policy, and reauthentication intervals still require approval.
-3. Define account lockout thresholds/duration and recovery/reset process, including whether email delivery is available. No email identity or recovery channel is specified in the requirements.
-4. Define the invitation/account-provisioning and verified guardian-link/consent workflow. Parent/student accounts must not be linked based on an unverified claim.
+1. Use local username/password authentication initially, with Argon2 password hashes. OIDC remains a future extension and identities must map by provider and stable subject, not email. Accounts are provisioned through authorized workflows; self-registration is not assumed.
+2. FastAPI remains the session authority and cookie issuer behind the same-origin Next.js BFF. FastAPI is private; verify reverse-proxy routing and trusted-proxy configuration before deployment.
+3. Apply progressive IP and account throttling. Ten failed attempts for an account within a rolling 15-minute window trigger a 15-minute temporary login block. Return generic authentication failures and never permanently lock an account solely for failed logins.
+4. Keep the one-use pre-auth CSRF challenge at five minutes. Both `__Host-` cookies use `Secure`, `HttpOnly`, `Path=/`, no `Domain`, and `SameSite=Lax`.
+5. Sessions expire after 30 minutes idle or 12 hours absolute. Multiple concurrent devices are allowed. Require reauthentication before password or recovery-contact changes and before exceptional support access.
+6. Send a one-use password-reset link only to a previously verified email address; it expires after 15 minutes. Use generic responses and revoke all sessions after a reset completes. If no verified email is available, an authorized Admin or Operator, or a Teacher for Parent/Student accounts in their tenant, may initiate reset and communicate the reset flow through a separately verified channel. Never expose or set a readable password.
+7. Only a tenant-authorized workflow may initiate a guardian link using a verified guardian contact. The guardian must accept and confirm the child relationship. Record consent version, timestamp, and actor; require documented guardian consent before activating a student account or sending the child's learning data to an AI provider. Review jurisdiction-specific requirements before production.
 
 ## 4. Security architecture and threat assessment
 
@@ -76,8 +79,8 @@ The BFF must not cache authenticated responses, strip required CSRF or `Set-Cook
 
 | Area | Proposed controls |
 |---|---|
-| Authentication | Argon2 password hashes; generic login failures; IP and account throttling; progressive lockout; opaque random server-side sessions; rotation, expiry, revocation; secure cookie; CSRF token and origin checks; MFA-ready identity/session model; future OIDC identity mapping. Never log credentials or session identifiers. |
-| Authorization | Deny by default. FastAPI checks platform or tenant-scoped role grants, active tenant membership, and resource relationships for every operation and resource. Query scoping is applied in repositories/services, not client filters. Admin account administration is separate from learning records; exceptional support access requires explicit grant, reason, short expiry, and audit event. |
+| Authentication | Argon2 password hashes; generic login failures; progressive IP/account throttling; ten failed attempts per account in 15 minutes trigger a 15-minute temporary block, never a permanent lockout; opaque random server-side sessions; rotation, expiry, revocation; secure cookie; CSRF token and origin checks; MFA-ready identity/session model; future OIDC identity mapping. Never log credentials or session identifiers. |
+| Authorization | Deny by default. FastAPI checks platform or tenant-scoped role grants, active tenant membership, and resource relationships for every operation and resource. Query scoping is applied in repositories/services, not client filters. Admin account administration is separate from learning records; exceptional support access requires independent designated-tenant approval, a ticket and reason, read-only student-scoped access for at most one hour, and audit/review. |
 | Data protection | TLS at edge and service links where applicable; DB private network; encrypted disks/backups; secrets from deployment environment/secret store, never images or frontend bundles; rotation process; minimal personal data; archive closed/deleted data for configurable `ARCHIVE_RETENTION_DAYS` (default 30), then purge/anonymize; redacted structured logs. |
 | Web/API | Pydantic server validation and bounded request sizes; parameterized SQLAlchemy statements; output encoding; CSP and security headers; no unsafe HTML rendering; rate limits by IP/user/tenant/operation; generic external errors and correlated internal logs; dependency/container/secret scanning in delivery pipeline. |
 | AI safety | Typed `AIProvider` and service layer; isolated system/developer/user prompt sections; user content delimited and treated as untrusted; no tools or secret access for model; input/output checks; strict structured output schema and size limits; confidence/quality checks; bounded retries/timeouts/token and cost limits; audit metadata without storing unnecessary prompt PII. |
@@ -88,10 +91,12 @@ The BFF must not cache authenticated responses, strip required CSRF or `Set-Cook
 
 | Threat / abuse case | Impact | Main mitigations | Residual question |
 |---|---|---|---|
-| Credential stuffing, brute force, account enumeration | Account takeover, student data exposure | Generic errors, IP/account throttling, Argon2, lockout, audit alerts | Thresholds and account recovery remain to be specified. |
-| Session theft, fixation, CSRF | Impersonation or unwanted changes | Secure HttpOnly cookie; session rotation/revocation; CSRF token; origin checks; TLS; CSP | Final cookie topology/lifetimes need approval. |
-| Broken object-level authorization / IDOR | A parent sees another child; teacher sees unrelated class or tenant | Tenant-scoped queries and composite relationships; deny-by-default checks per resource; authorization tests in later phase; audit denials | Define support access workflow and assignment lifecycle. |
-| Admin overreach or compromised admin | Broad account control and potential record exposure | Admin role excludes routine learning records; separate audited, time-limited support grant | Define who may approve exceptional access and what reason codes apply. |
+| Credential stuffing, brute force, account enumeration | Account takeover, student data exposure | Generic errors, IP/account throttling, ten-failure/15-minute threshold with 15-minute temporary block, Argon2, audit alerts | Monitor lockout abuse and tune thresholds from operational evidence. |
+| Session theft, fixation, CSRF | Impersonation or unwanted changes | Secure HttpOnly cookie; 30-minute idle and 12-hour absolute expiry; session rotation/revocation; CSRF token; origin checks; TLS; CSP; reauthentication for sensitive changes | Verify reverse-proxy and cookie behavior in deployment. |
+| Broken object-level authorization / IDOR | A parent sees another child; teacher sees unrelated class or tenant | Tenant-scoped queries and composite relationships; deny-by-default checks per resource; authorization tests in later phase; audit denials | Define assignment lifecycle; enforce the approved support-access process. |
+| Admin overreach or compromised admin | Broad account control and potential record exposure | Admin role excludes routine learning records; independent tenant approval; ticket/reason; read-only student scope; one-hour maximum; audit and review | Designate tenant approvers and implement audit review before enabling support access. |
+| Unverified guardian link or missing consent | Unauthorized adult access or child data processed without documented consent | Verified guardian contact; guardian acceptance and relationship confirmation; versioned, timestamped consent record; block account activation and AI processing until consent | Complete jurisdiction-specific privacy/legal review before production. |
+| Password-reset abuse or intercepted recovery link | Account takeover or continued access after credential change | Previously verified email only; one-use 15-minute link; generic responses; revoke all sessions on completion; verified-channel staff fallback | Configure and test the email delivery service and fallback workflow. |
 | XSS in pasted/generated content | Session actions or user deception | React escaping; no unsafe HTML; sanitize rich text if introduced; CSP; HttpOnly cookie | Decide whether Markdown/rich text is needed. |
 | SQL injection / malformed inputs | Data disclosure or modification | Pydantic validation, parameterized SQLAlchemy, least-privilege DB account | None beyond implementation review. |
 | Prompt injection in sample question or student answer | Unsafe, misleading, or instruction-overriding output | Prompt separation/delimiters, no model tools, safety validation, schema checks, bounded output, human-reviewed templates | Define moderation policy and escalation for unsafe content. |
@@ -104,7 +109,7 @@ The BFF must not cache authenticated responses, strip required CSRF or `Set-Cook
 ### Mandatory authorization, session, and archive acceptance tests
 
 - A user from Tenant A cannot list, read, modify, or infer resources belonging to Tenant B, even when they substitute a valid resource ID or tenant ID.
-- Admin can manage tenant organizations and accounts across tenants but cannot read learning records through ordinary admin permissions. Any exceptional support access requires an approved, expiring grant and audit event.
+- Admin can manage tenant organizations and accounts across tenants but cannot read learning records through ordinary admin permissions. Exceptional support access requires approval by a designated tenant authority independent of the requesting Admin, a ticket and reason, read-only access scoped to named students for no more than one hour, audit of every access, and subsequent review; no standing or emergency bypass is allowed.
 - Operator account creation, management, and password-reset initiation work only in assigned tenants, cannot grant platform Admin/Operator roles, and do not grant learning-record access.
 - Teacher can create Parent/Student accounts and initiate their password resets only within the teacher's tenant; learning results remain limited to assigned students/classes.
 - Parent cannot read an unlinked child's data or create/access an account for a child whose guardian link is not verified.
@@ -113,9 +118,13 @@ The BFF must not cache authenticated responses, strip required CSRF or `Set-Cook
 - Missing, invalid, expired, wrong-origin, and replayed pre-auth CSRF challenges are rejected. Missing, invalid, or wrong-origin session-bound CSRF tokens are rejected for state-changing requests.
 - `__Host-preauth` and `__Host-session` cookies have the required attributes; session cookies are not exposed in JavaScript, URLs, logs, or persistent browser storage.
 - Expired/revoked sessions and sessions whose tenant membership or role was removed cannot continue protected operations.
+- Ten failed login attempts for one account within 15 minutes cause a 15-minute temporary block; authentication responses do not disclose whether an account exists, and failed attempts cannot cause a permanent lockout.
+- Sessions expire after 30 minutes idle or 12 hours absolute, while multiple devices may remain signed in. Password/recovery-contact changes and exceptional support access require reauthentication.
+- Password reset links are sent only to a previously verified email, expire after 15 minutes, and work once; reset completion revokes all sessions. The no-verified-email fallback is role-scoped and does not reveal or set a readable password.
+- A guardian link cannot become active until the verified-contact invitation is accepted and the relationship is confirmed. Consent version, timestamp, and actor are recorded; student-account activation and AI processing are blocked until documented consent exists.
 - Account closure immediately revokes sessions and blocks ordinary access. Associated account, answer, saved prompt, and learning-history data enters archive mode for the configured retention period; after expiry it is purged or irreversibly anonymized. Test the default and a non-default `ARCHIVE_RETENTION_DAYS` value.
 
-This is a design-stage assessment, not a penetration test or compliance determination. Threat model should be revisited when deployment topology, account recovery, data retention, and upload scope are decided.
+This is a design-stage assessment, not a penetration test or compliance determination. Revisit the threat model when deployment topology, privacy/consent review, data retention, and upload scope are finalized.
 
 ## 5. Database design
 
@@ -345,14 +354,14 @@ Proposed baseline for the initial single-host Docker Compose deployment; approve
 
 | ID | Decision / question | Current design assumption | Needed before |
 |---|---|---|---|
-| D1 | Browser authentication and CSRF flow | Same-origin Next.js BFF; FastAPI private and authoritative for sessions, CSRF validation, identity, and authorization. Five-minute one-use pre-auth challenge; exact idle/absolute session lifetimes remain open. | Required for Phase 2 |
-| D2 | Public routing, cookie forwarding, and trusted proxy headers | Only Next.js is browser-reachable; FastAPI is private. FastAPI issues `__Host-` cookies and BFF relays them; exact reverse-proxy config must be verified. | Phase 2 / deployment |
-| D3 | Session idle/absolute expiry, concurrent sessions, and reauthentication | Cookies use `Secure`, `HttpOnly`, `Path=/`, no `Domain`, `SameSite=Lax`; session lifetime values TBD. | Phase 2 |
-| D4 | Account invitation, creation, and password recovery delivery | Role-specific account creation is defined in requirements; verified delivery channel and recovery workflow remain unspecified. | Phase 2 |
-| D5 | Guardian-child linking and student consent/age handling | Parent account creation requires a verified guardian relationship; verification and consent workflow remains to be designed. | Phase 2 |
+| D1 | Browser authentication and CSRF flow | Same-origin Next.js BFF; FastAPI is private and authoritative for sessions, CSRF validation, identity, and authorization. One-use pre-auth challenge expires after five minutes. | Resolved for Phase 2 |
+| D2 | Public routing, cookie forwarding, and trusted proxy headers | Only Next.js is browser-reachable; FastAPI is private. FastAPI issues `__Host-` cookies and the BFF relays them. | Verify exact reverse-proxy configuration before deployment |
+| D3 | Session lifetime, concurrent sessions, and reauthentication | 30-minute idle timeout; 12-hour absolute lifetime; multiple devices allowed; reauthentication before password/recovery-contact changes and exceptional support access. | Resolved for Phase 2 |
+| D4 | Account provisioning, login throttling, and password recovery | Authorized provisioning, no assumed self-registration; ten failures per account in 15 minutes trigger a 15-minute temporary block; verified-email one-use reset link expires in 15 minutes, with a role-scoped verified-channel staff fallback; revoke sessions on reset. | Resolved baseline; configure email and fallback before enabling recovery |
+| D5 | Guardian-child linking and student consent/age handling | Tenant-authorized initiation using verified guardian contact; guardian acceptance and relationship confirmation; record consent version/timestamp/actor; require documented consent before account activation or sending child learning data to AI. | Resolved baseline; complete jurisdiction-specific review before production |
 | D6 | Tenant model and cross-tenant boundaries | Multiple tenants in one deployment are required. Tenant isolation, tenant memberships, and tenant-scoped permissions are mandatory in the initial schema. | Required for Phase 2 |
 | D7 | Retention, account deletion, answer/prompt retention, backups, data residency | Archive for configurable `ARCHIVE_RETENTION_DAYS` (default 30), then delete/anonymize; archive and backup expiry behavior must be tested. | Before production / privacy review |
-| D8 | Exceptional support access approver, reason codes, duration, audit review | Explicit time-limited audited grant. | Before admin/support functions |
+| D8 | Exceptional support access approver, reason codes, duration, audit review | Independent designated-tenant approval; ticket and reason; read-only named-student scope; maximum one hour; audit every access and review afterward; no standing/emergency bypass. | Designate approvers and implement controls before enabling support access |
 | D9 | AI provider data handling, region, allowed model version, retention settings | Proposed controls are in Section 7; legal/privacy approval and provider configuration remain required. | Phase 3 / vendor review |
 | D10 | AI quota, retry/circuit-breaker values, low-confidence abstention policy | Proposed per-tenant pilot quotas and one-retry limit are in Section 7; confirm after demand and cost review. | Phase 3 |
 | D11 | Question generation synchronous or job-based; expected latency/volume | Start with bounded request; async job may be introduced if latency warrants. | Phase 3/4 |
