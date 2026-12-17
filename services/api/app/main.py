@@ -1,0 +1,714 @@
+import ipaddress
+import logging
+from datetime import datetime, timedelta
+from time import perf_counter
+from typing import NoReturn
+from uuid import UUID, uuid4
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, aliased
+
+from app.audit import add_audit_event
+from app.auth import AuthContext, parse_tenant_id, require_auth
+from app.config import get_settings
+from app.db import get_db
+from app.models import (
+    AccountArchive,
+    AuthSession,
+    ParentStudentLink,
+    Permission,
+    PlatformRoleGrant,
+    Role,
+    RolePermission,
+    StudentProfile,
+    Tenant,
+    TenantMembership,
+    TenantRoleGrant,
+    User,
+    utcnow,
+)
+from app.schemas import (
+    ArchiveResponse,
+    CreateTenantRequest,
+    CSRFResponse,
+    CurrentUserResponse,
+    LoginRequest,
+    LoginResponse,
+    MembershipGrantRequest,
+    MembershipSummary,
+    TenantSummary,
+)
+from app.security import (
+    as_utc,
+    clear_auth_cookie,
+    clear_login_failures,
+    derive_session_csrf,
+    get_active_session,
+    hash_token,
+    issue_preauth_challenge,
+    issue_session,
+    login_throttle_blocked,
+    record_login_failure,
+    require_origin,
+    require_permission,
+    set_auth_cookie,
+    user_has_permission,
+    validate_preauth_challenge,
+    validate_session_csrf,
+    verify_and_upgrade_password,
+    verify_password,
+)
+
+logger = logging.getLogger("ai_tutor.api")
+settings = get_settings()
+
+
+app = FastAPI(title="AI Tutor API", version="0.1.0")
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    request.state.request_id = str(uuid4())
+    started_at = perf_counter()
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request.state.request_id
+    if request.url.path.startswith("/api/v1/auth"):
+        response.headers["Cache-Control"] = "no-store"
+    logger.info(
+        "request_completed",
+        extra={
+            "request_id": request.state.request_id,
+            "method": request.method,
+            "path": request.url.path,
+            "status_code": response.status_code,
+            "duration_ms": round((perf_counter() - started_at) * 1000),
+        },
+    )
+    return response
+
+
+@app.exception_handler(HTTPException)
+async def http_error_handler(request: Request, exc: HTTPException) -> JSONResponse:
+    code = {
+        401: "unauthenticated",
+        403: "forbidden",
+        404: "not_found",
+        409: "conflict",
+        429: "rate_limited",
+    }.get(exc.status_code, "request_failed")
+    message = str(exc.detail) if isinstance(exc.detail, str) else "Request failed"
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {
+                "code": code,
+                "message": message,
+                "request_id": getattr(request.state, "request_id", None),
+            }
+        },
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(
+    request: Request, _: RequestValidationError
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": {
+                "code": "validation_error",
+                "message": "Invalid request",
+                "request_id": getattr(request.state, "request_id", None),
+            }
+        },
+    )
+
+
+def require_csrf(request: Request, db: Session, auth: AuthContext) -> None:
+    validate_session_csrf(
+        request, db, auth.session, request.headers.get("x-csrf-token")
+    )
+
+
+def trusted_client_ip(request: Request) -> str | None:
+    if not settings.trust_proxy_client_ip:
+        return None
+    forwarded_ip = request.headers.get("x-forwarded-for", "").strip()
+    try:
+        return str(ipaddress.ip_address(forwarded_ip))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid trusted proxy client address") from exc
+
+
+@app.get("/healthz")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/api/v1/auth/csrf", response_model=CSRFResponse)
+def csrf_bootstrap(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> CSRFResponse:
+    active = get_active_session(db, request.cookies.get("__Host-session"))
+    if active is not None:
+        auth_session, _ = active
+        token = derive_session_csrf(request.cookies["__Host-session"])
+        auth_session.csrf_hash = hash_token(token)
+        db.commit()
+        return CSRFResponse(csrf_token=token)
+
+    cookie_value, csrf_value = issue_preauth_challenge(db)
+    set_auth_cookie(
+        response,
+        "__Host-preauth",
+        cookie_value,
+        settings.preauth_timeout_seconds,
+    )
+    clear_auth_cookie(response, "__Host-session")
+    return CSRFResponse(csrf_token=csrf_value)
+
+
+@app.post("/api/v1/auth/login", response_model=LoginResponse)
+def login(
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> LoginResponse:
+    require_origin(request)
+    challenge = validate_preauth_challenge(
+        db,
+        request.cookies.get("__Host-preauth"),
+        request.headers.get("x-csrf-token"),
+    )
+    normalized_username = payload.username.casefold()
+    client_ip = trusted_client_ip(request)
+    now = utcnow()
+    if client_ip and login_throttle_blocked(db, "ip", client_ip, now):
+        raise HTTPException(status_code=429, detail="Try again later")
+
+    account_blocked = login_throttle_blocked(db, "account", normalized_username, now)
+    if account_blocked:
+        verify_password(payload.password, None)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password",
+        )
+    user = db.scalar(
+        select(User).where(User.username_normalized == normalized_username)
+    )
+    password_valid = verify_and_upgrade_password(db, user, payload.password) if user else False
+    user_eligible = (
+        user is not None
+        and user.is_active
+        and user.archived_at is None
+        and user.password_hash is not None
+    )
+    if not password_valid or not user_eligible:
+        record_login_failure(db, "account", normalized_username, now)
+        if client_ip:
+            record_login_failure(db, "ip", client_ip, now)
+        add_audit_event(db, "login_failed", "authentication", outcome="failure")
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password",
+        )
+
+    challenge.consumed_at = now
+    clear_login_failures(db, "account", normalized_username)
+    if client_ip:
+        clear_login_failures(db, "ip", client_ip)
+    session_value, csrf_value, auth_session = issue_session(db, user.id)
+    db.add(auth_session)
+    add_audit_event(db, "login_succeeded", "authentication", actor_user_id=user.id)
+    db.commit()
+    set_auth_cookie(
+        response,
+        "__Host-session",
+        session_value,
+        settings.session_absolute_timeout_seconds,
+    )
+    clear_auth_cookie(response, "__Host-preauth")
+    return LoginResponse(user_id=user.id, csrf_token=csrf_value)
+
+
+@app.post("/api/v1/auth/logout", status_code=204)
+def logout(
+    request: Request,
+    response: Response,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> Response:
+    require_csrf(request, db, auth)
+    auth.session.revoked_at = utcnow()
+    add_audit_event(db, "logout", "authentication", actor_user_id=auth.user.id)
+    db.commit()
+    clear_auth_cookie(response, "__Host-session")
+    return response
+
+
+@app.get("/api/v1/auth/me", response_model=CurrentUserResponse)
+def auth_me(
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> CurrentUserResponse:
+    platform_roles = list(
+        db.scalars(
+            select(Role.code)
+            .join(PlatformRoleGrant, PlatformRoleGrant.role_id == Role.id)
+            .where(PlatformRoleGrant.user_id == auth.user.id, Role.scope == "platform")
+        )
+    )
+    membership_rows = db.execute(
+        select(TenantMembership, Tenant)
+        .join(Tenant, Tenant.id == TenantMembership.tenant_id)
+        .where(
+            TenantMembership.user_id == auth.user.id,
+            TenantMembership.status == "active",
+            Tenant.is_active.is_(True),
+        )
+    ).all()
+    memberships: list[MembershipSummary] = []
+    for membership, tenant in membership_rows:
+        role_codes = list(
+            db.scalars(
+                select(Role.code)
+                .join(TenantRoleGrant, TenantRoleGrant.role_id == Role.id)
+                .where(
+                    TenantRoleGrant.membership_id == membership.id,
+                    TenantRoleGrant.tenant_id == tenant.id,
+                    Role.scope == "tenant",
+                )
+            )
+        )
+        memberships.append(
+            MembershipSummary(
+                tenant_id=tenant.id,
+                tenant_name=tenant.name,
+                roles=sorted(role_codes),
+            )
+        )
+    return CurrentUserResponse(
+        user_id=auth.user.id,
+        username=auth.user.username,
+        platform_roles=sorted(platform_roles),
+        memberships=memberships,
+    )
+
+
+@app.get("/api/v1/tenants", response_model=list[TenantSummary])
+def list_tenants(
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> list[TenantSummary]:
+    if user_has_platform_permission(db, auth.user.id, "manage_tenant_all"):
+        tenants = db.scalars(select(Tenant).where(Tenant.is_active.is_(True))).all()
+    else:
+        tenants = db.scalars(
+            select(Tenant)
+            .join(TenantMembership, TenantMembership.tenant_id == Tenant.id)
+            .where(
+                TenantMembership.user_id == auth.user.id,
+                TenantMembership.status == "active",
+                Tenant.is_active.is_(True),
+            )
+        ).all()
+    return [TenantSummary.model_validate(tenant) for tenant in tenants]
+
+
+@app.post("/api/v1/tenants", response_model=TenantSummary, status_code=201)
+def create_tenant(
+    payload: CreateTenantRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> TenantSummary:
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "manage_tenant_all")
+    tenant = Tenant(name=payload.name.strip(), slug=payload.slug)
+    db.add(tenant)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Tenant slug already exists") from exc
+    add_audit_event(
+        db,
+        "tenant_created",
+        "tenant",
+        actor_user_id=auth.user.id,
+        tenant_id=tenant.id,
+        resource_id=tenant.id,
+    )
+    db.commit()
+    return TenantSummary.model_validate(tenant)
+
+
+@app.post(
+    "/api/v1/tenants/{tenant_id}/memberships",
+    status_code=201,
+)
+def grant_tenant_membership(
+    tenant_id: str,
+    payload: "MembershipGrantRequest",
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    can_assign_globally = user_has_platform_permission(db, auth.user.id, "create_account_all")
+    can_assign_tenant = (
+        can_assign_globally
+        or user_has_tenant_permission(
+            db, auth.user.id, tenant_uuid, "create_account_tenant"
+        )
+        or user_has_tenant_permission(
+            db, auth.user.id, tenant_uuid, "manage_account_tenant"
+        )
+    )
+    if not can_assign_tenant:
+        deny_tenant_role_grant(
+            db, auth.user.id, tenant_uuid, "membership_grant_not_permitted"
+        )
+
+    tenant = db.get(Tenant, tenant_uuid)
+    target_user = db.get(User, payload.user_id)
+    if tenant is None or not tenant.is_active or target_user is None or not target_user.is_active:
+        raise HTTPException(status_code=404, detail="Tenant or user not found")
+    if target_user.archived_at is not None:
+        raise HTTPException(status_code=409, detail="Archived accounts cannot receive memberships")
+    if target_user.id == auth.user.id:
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "self_role_grant")
+    membership = db.scalar(
+        select(TenantMembership).where(
+            TenantMembership.tenant_id == tenant_uuid,
+            TenantMembership.user_id == target_user.id,
+        )
+    )
+
+    actor_role_codes = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    if not can_assign_globally:
+        permitted_targets = (
+            {"parent", "student"}
+            if "teacher" in actor_role_codes
+            else {"teacher", "parent", "student"}
+        )
+        if not set(payload.role_codes).issubset(permitted_targets):
+            deny_tenant_role_grant(
+                db, auth.user.id, tenant_uuid, "role_target_not_permitted"
+            )
+        if membership is not None and "teacher" in actor_role_codes:
+            deny_tenant_role_grant(
+                db, auth.user.id, tenant_uuid, "teacher_membership_already_exists"
+            )
+        if membership is not None and not user_has_tenant_permission(
+            db, auth.user.id, tenant_uuid, "manage_account_tenant"
+        ):
+            deny_tenant_role_grant(
+                db, auth.user.id, tenant_uuid, "membership_update_not_permitted"
+            )
+
+    roles = db.scalars(
+        select(Role).where(
+            Role.scope == "tenant",
+            Role.code.in_(set(payload.role_codes)),
+        )
+    ).all()
+    if {role.code for role in roles} != set(payload.role_codes):
+        raise HTTPException(status_code=422, detail="Invalid tenant role")
+
+    requested_roles = set(payload.role_codes)
+    parent_link_exists = False
+    if "parent" in requested_roles and membership is not None:
+        parent_link_exists = db.scalar(
+            select(ParentStudentLink.id).where(
+                ParentStudentLink.tenant_id == tenant_uuid,
+                ParentStudentLink.parent_membership_id == membership.id,
+                ParentStudentLink.status == "active",
+            )
+        ) is not None
+    if "parent" in requested_roles and not parent_link_exists:
+        deny_tenant_role_grant(
+            db, auth.user.id, tenant_uuid, "parent_role_requires_verified_consent"
+        )
+    if "student" in requested_roles:
+        student_profile_id = db.scalar(
+            select(StudentProfile.id).where(
+                StudentProfile.tenant_id == tenant_uuid,
+                StudentProfile.user_id == target_user.id,
+            )
+        )
+        guardian_user = aliased(User)
+        verified_guardian_link = (
+            db.scalar(
+                select(ParentStudentLink.id)
+                .join(
+                    TenantMembership,
+                    (TenantMembership.id == ParentStudentLink.parent_membership_id)
+                    & (TenantMembership.tenant_id == ParentStudentLink.tenant_id),
+                )
+                .join(
+                    TenantRoleGrant,
+                    (TenantRoleGrant.membership_id == TenantMembership.id)
+                    & (TenantRoleGrant.tenant_id == ParentStudentLink.tenant_id),
+                )
+                .join(Role, Role.id == TenantRoleGrant.role_id)
+                .join(guardian_user, guardian_user.id == TenantMembership.user_id)
+                .where(
+                    ParentStudentLink.tenant_id == tenant_uuid,
+                    ParentStudentLink.student_id == student_profile_id,
+                    ParentStudentLink.status == "active",
+                    TenantMembership.status == "active",
+                    guardian_user.is_active.is_(True),
+                    guardian_user.archived_at.is_(None),
+                    Role.scope == "tenant",
+                    Role.code == "parent",
+                )
+            )
+            if student_profile_id is not None
+            else None
+        )
+        if verified_guardian_link is None:
+            deny_tenant_role_grant(
+                db, auth.user.id, tenant_uuid, "student_role_requires_verified_consent"
+            )
+
+    if membership is None:
+        membership = TenantMembership(
+            tenant_id=tenant_uuid, user_id=target_user.id, status="active"
+        )
+        db.add(membership)
+        db.flush()
+        membership_changed = True
+    else:
+        membership_changed = membership.status != "active"
+        membership.status = "active"
+
+    current_grants = db.scalars(
+        select(TenantRoleGrant).where(
+            TenantRoleGrant.membership_id == membership.id,
+            TenantRoleGrant.tenant_id == tenant_uuid,
+        )
+    ).all()
+    selected_role_ids = {role.id for role in roles}
+    for grant in current_grants:
+        if grant.role_id not in selected_role_ids:
+            db.delete(grant)
+            membership_changed = True
+    current_role_ids = {grant.role_id for grant in current_grants}
+    for role in roles:
+        if role.id not in current_role_ids:
+            db.add(
+                TenantRoleGrant(
+                    tenant_id=tenant_uuid,
+                    membership_id=membership.id,
+                    role_id=role.id,
+                    granted_by=auth.user.id,
+                )
+            )
+            membership_changed = True
+    if membership_changed:
+        revoke_user_sessions(db, target_user.id)
+    add_audit_event(
+        db,
+        "tenant_membership_roles_changed",
+        "tenant_membership",
+        actor_user_id=auth.user.id,
+        tenant_id=tenant_uuid,
+        resource_id=membership.id,
+    )
+    db.commit()
+    return {
+        "membership_id": membership.id,
+        "tenant_id": tenant_uuid,
+        "user_id": target_user.id,
+        "roles": sorted(payload.role_codes),
+    }
+
+
+@app.post("/api/v1/auth/account/archive", response_model=ArchiveResponse, status_code=201)
+def archive_own_account(
+    request: Request,
+    response: Response,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> ArchiveResponse:
+    require_csrf(request, db, auth)
+    archive = archive_user(db, auth.user, actor_user_id=auth.user.id)
+    db.commit()
+    clear_auth_cookie(response, "__Host-session")
+    return ArchiveResponse(
+        archive_id=archive.id,
+        archived_at=archive.archived_at.isoformat(),
+        purge_after=archive.purge_after.isoformat(),
+    )
+
+
+@app.post(
+    "/api/v1/admin/users/{user_id}/archive",
+    response_model=ArchiveResponse,
+    status_code=201,
+)
+def archive_user_as_admin(
+    user_id: UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> ArchiveResponse:
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "manage_account_all")
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    archive = archive_user(db, user, actor_user_id=auth.user.id)
+    db.commit()
+    return ArchiveResponse(
+        archive_id=archive.id,
+        archived_at=archive.archived_at.isoformat(),
+        purge_after=archive.purge_after.isoformat(),
+    )
+
+
+@app.post("/api/v1/admin/archives/{archive_id}/restore", status_code=204)
+def restore_archive(
+    archive_id: UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> Response:
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "manage_account_all")
+    archive = db.get(AccountArchive, archive_id)
+    now = utcnow()
+    if archive is None or archive.restored_at is not None or archive.purged_at is not None:
+        raise HTTPException(status_code=404, detail="Restorable archive not found")
+    if archive.user_id is None or as_utc(archive.purge_after) <= now:
+        raise HTTPException(status_code=410, detail="Archive retention period has expired")
+    user = db.get(User, archive.user_id)
+    if user is None:
+        raise HTTPException(status_code=410, detail="Archived account is unavailable")
+    user.is_active = True
+    user.archived_at = None
+    user.purge_after = None
+    archive.restored_at = now
+    add_audit_event(
+        db,
+        "account_restored",
+        "account_archive",
+        actor_user_id=auth.user.id,
+        resource_id=archive.id,
+    )
+    db.commit()
+    return Response(status_code=204)
+
+
+def archive_user(db: Session, user: User, actor_user_id: UUID | None) -> AccountArchive:
+    if user.archived_at is not None:
+        raise HTTPException(status_code=409, detail="Account is already archived")
+    now = utcnow()
+    purge_after = now + timedelta(days=settings.archive_retention_days)
+    user.is_active = False
+    user.archived_at = now
+    user.purge_after = purge_after
+    revoke_user_sessions(db, user.id, now)
+    archive = AccountArchive(
+        user_id=user.id,
+        archived_by=actor_user_id,
+        archived_at=now,
+        purge_after=purge_after,
+    )
+    db.add(archive)
+    add_audit_event(
+        db,
+        "account_archived",
+        "user",
+        actor_user_id=actor_user_id,
+        resource_id=user.id,
+    )
+    db.flush()
+    return archive
+
+
+def revoke_user_sessions(
+    db: Session, user_id: UUID, revoked_at: datetime | None = None
+) -> None:
+    db.query(AuthSession).filter(
+        AuthSession.user_id == user_id,
+        AuthSession.revoked_at.is_(None),
+    ).update(
+        {AuthSession.revoked_at: revoked_at or utcnow()},
+        synchronize_session=False,
+    )
+
+
+def user_has_platform_permission(db: Session, user_id: UUID, code: str) -> bool:
+    return db.scalar(
+        select(Permission.id)
+        .join(RolePermission, RolePermission.permission_id == Permission.id)
+        .join(Role, Role.id == RolePermission.role_id)
+        .join(PlatformRoleGrant, PlatformRoleGrant.role_id == Role.id)
+        .where(
+            Permission.code == code,
+            Permission.scope == "platform",
+            Role.scope == "platform",
+            PlatformRoleGrant.user_id == user_id,
+        )
+        .limit(1)
+    ) is not None
+
+
+def user_has_tenant_permission(
+    db: Session, user_id: UUID, tenant_id: UUID, code: str
+) -> bool:
+    return user_has_permission(db, user_id, code, tenant_id)
+
+
+def deny_tenant_role_grant(
+    db: Session, actor_user_id: UUID, tenant_id: UUID, reason: str
+) -> NoReturn:
+    add_audit_event(
+        db,
+        "authorization_denied",
+        "tenant_membership",
+        actor_user_id=actor_user_id,
+        tenant_id=tenant_id,
+        outcome="failure",
+        reason=reason,
+    )
+    db.commit()
+    message = (
+        "A verified, consented guardian link is required for this role"
+        if reason.endswith("requires_verified_consent")
+        else "Membership role grant is not permitted"
+    )
+    status_code = 409 if reason.endswith("requires_verified_consent") else 403
+    raise HTTPException(status_code=status_code, detail=message)
+
+
+def get_tenant_role_codes(db: Session, user_id: UUID, tenant_id: UUID) -> set[str]:
+    return set(
+        db.scalars(
+            select(Role.code)
+            .join(TenantRoleGrant, TenantRoleGrant.role_id == Role.id)
+            .join(TenantMembership, TenantMembership.id == TenantRoleGrant.membership_id)
+            .where(
+                TenantRoleGrant.tenant_id == tenant_id,
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.user_id == user_id,
+                TenantMembership.status == "active",
+                Role.scope == "tenant",
+            )
+        )
+    )
+
+

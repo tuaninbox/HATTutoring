@@ -1,0 +1,380 @@
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Tenant(Base):
+    __tablename__ = "tenants"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    username: Mapped[str] = mapped_column(String(80), nullable=False)
+    username_normalized: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    password_hash: Mapped[str | None] = mapped_column(String(512))
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    purge_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint(
+            "(archived_at IS NULL AND purge_after IS NULL) OR "
+            "(archived_at IS NOT NULL AND purge_after IS NOT NULL)",
+            name="ck_users_archive_dates_consistent",
+        ),
+    )
+
+
+class Role(Base):
+    __tablename__ = "roles"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    scope: Mapped[str] = mapped_column(String(16), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("scope", "code", name="uq_roles_scope_code"),
+        UniqueConstraint("id", "scope", name="uq_roles_id_scope"),
+        CheckConstraint("scope IN ('platform', 'tenant')", name="ck_roles_scope"),
+    )
+
+
+class Permission(Base):
+    __tablename__ = "permissions"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    code: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    scope: Mapped[str] = mapped_column(String(16), nullable=False)
+    __table_args__ = (
+        CheckConstraint("scope IN ('platform', 'tenant')", name="ck_permissions_scope"),
+    )
+
+
+class RolePermission(Base):
+    __tablename__ = "role_permissions"
+
+    role_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True
+    )
+    permission_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class TenantMembership(Base):
+    __tablename__ = "tenant_memberships"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "user_id", name="uq_memberships_tenant_user"),
+        UniqueConstraint("id", "tenant_id", name="uq_memberships_id_tenant"),
+        UniqueConstraint("id", "tenant_id", "user_id", name="uq_memberships_id_tenant_user"),
+        CheckConstraint(
+            "status IN ('active', 'inactive', 'archived')", name="ck_memberships_status"
+        ),
+        Index("ix_memberships_user_status", "user_id", "status"),
+    )
+
+
+class TenantRoleGrant(Base):
+    __tablename__ = "tenant_role_grants"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    membership_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    role_id: Mapped[UUID] = mapped_column(
+        Uuid, nullable=False
+    )
+    role_scope: Mapped[str] = mapped_column(String(16), nullable=False, default="tenant")
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    granted_by: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["membership_id", "tenant_id"],
+            ["tenant_memberships.id", "tenant_memberships.tenant_id"],
+            ondelete="CASCADE",
+            name="fk_tenant_role_membership_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["role_id", "role_scope"],
+            ["roles.id", "roles.scope"],
+            ondelete="CASCADE",
+            name="fk_tenant_role_scope",
+        ),
+        UniqueConstraint("membership_id", "role_id", name="uq_tenant_role_grant"),
+        CheckConstraint("role_scope = 'tenant'", name="ck_tenant_role_grant_scope"),
+        Index("ix_tenant_role_grants_tenant", "tenant_id", "role_id"),
+    )
+
+
+class PlatformRoleGrant(Base):
+    __tablename__ = "platform_role_grants"
+
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    role_id: Mapped[UUID] = mapped_column(
+        Uuid, primary_key=True
+    )
+    role_scope: Mapped[str] = mapped_column(String(16), nullable=False, default="platform")
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    granted_by: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["role_id", "role_scope"],
+            ["roles.id", "roles.scope"],
+            ondelete="CASCADE",
+            name="fk_platform_role_scope",
+        ),
+        CheckConstraint("role_scope = 'platform'", name="ck_platform_role_grant_scope"),
+    )
+
+
+class ExternalIdentity(Base):
+    __tablename__ = "external_identities"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(160), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        UniqueConstraint("provider", "subject", name="uq_external_identity_provider_subject"),
+    )
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    session_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    csrf_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (Index("ix_auth_sessions_user_active", "user_id", "revoked_at"),)
+
+
+class PreAuthChallenge(Base):
+    __tablename__ = "preauth_challenges"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    cookie_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    csrf_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LoginThrottle(Base):
+    __tablename__ = "login_throttles"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    subject_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    subject_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    blocked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("subject_type IN ('account', 'ip')", name="ck_login_throttle_type"),
+        CheckConstraint("failure_count >= 0", name="ck_login_throttle_failures"),
+    )
+
+
+class AccountArchive(Base):
+    __tablename__ = "account_archives"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    archived_by: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    archived_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    purge_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    restored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        Index("ix_account_archives_due", "purge_after", "restored_at", "purged_at"),
+    )
+
+
+class StudentProfile(Base):
+    __tablename__ = "student_profiles"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    year_level: Mapped[int | None] = mapped_column(Integer)
+    __table_args__ = (
+        UniqueConstraint("id", "tenant_id", name="uq_student_profiles_id_tenant"),
+        UniqueConstraint("tenant_id", "user_id", name="uq_student_profiles_tenant_user"),
+        CheckConstraint(
+            "year_level IS NULL OR year_level BETWEEN 1 AND 12",
+            name="ck_student_profiles_year_level",
+        ),
+    )
+
+
+class TeacherStudentAssignment(Base):
+    __tablename__ = "teacher_student_assignments"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    teacher_membership_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    student_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["teacher_membership_id", "tenant_id"],
+            ["tenant_memberships.id", "tenant_memberships.tenant_id"],
+            ondelete="CASCADE",
+            name="fk_teacher_assignment_membership_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["student_id", "tenant_id"],
+            ["student_profiles.id", "student_profiles.tenant_id"],
+            ondelete="CASCADE",
+            name="fk_teacher_assignment_student_tenant",
+        ),
+        UniqueConstraint(
+            "tenant_id", "teacher_membership_id", "student_id", name="uq_teacher_student_assignment"
+        ),
+    )
+
+
+class ParentStudentLink(Base):
+    __tablename__ = "parent_student_links"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    parent_membership_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    student_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    guardian_contact_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    relationship_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consent_version: Mapped[str | None] = mapped_column(String(64))
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consent_actor_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["parent_membership_id", "tenant_id"],
+            ["tenant_memberships.id", "tenant_memberships.tenant_id"],
+            ondelete="CASCADE",
+            name="fk_parent_link_membership_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["parent_membership_id", "tenant_id", "consent_actor_user_id"],
+            [
+                "tenant_memberships.id",
+                "tenant_memberships.tenant_id",
+                "tenant_memberships.user_id",
+            ],
+            ondelete="CASCADE",
+            name="fk_parent_link_consent_actor",
+        ),
+        ForeignKeyConstraint(
+            ["student_id", "tenant_id"],
+            ["student_profiles.id", "student_profiles.tenant_id"],
+            ondelete="CASCADE",
+            name="fk_parent_link_student_tenant",
+        ),
+        UniqueConstraint(
+            "tenant_id", "parent_membership_id", "student_id", name="uq_parent_student_link"
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'active', 'revoked')", name="ck_parent_student_link_status"
+        ),
+        CheckConstraint(
+            "status != 'active' OR "
+            "(guardian_contact_verified_at IS NOT NULL AND accepted_at IS NOT NULL "
+            "AND relationship_confirmed_at IS NOT NULL AND consent_version IS NOT NULL "
+            "AND consent_at IS NOT NULL AND consent_actor_user_id IS NOT NULL)",
+            name="ck_active_parent_link_verified_consented",
+        ),
+    )
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    actor_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    tenant_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("tenants.id", ondelete="SET NULL")
+    )
+    action: Mapped[str] = mapped_column(String(80), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(80))
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False, default="success")
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        CheckConstraint("outcome IN ('success', 'failure')", name="ck_audit_event_outcome"),
+        Index("ix_audit_events_tenant_created", "tenant_id", "created_at"),
+    )

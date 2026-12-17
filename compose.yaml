@@ -1,0 +1,80 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - data
+
+  api:
+    build:
+      context: ./services/api
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?Set APP_SECRET_KEY}
+      ARCHIVE_RETENTION_DAYS: ${ARCHIVE_RETENTION_DAYS:-30}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      SESSION_IDLE_TIMEOUT_SECONDS: ${SESSION_IDLE_TIMEOUT_SECONDS:-1800}
+      SESSION_ABSOLUTE_TIMEOUT_SECONDS: ${SESSION_ABSOLUTE_TIMEOUT_SECONDS:-43200}
+      PREAUTH_TIMEOUT_SECONDS: ${PREAUTH_TIMEOUT_SECONDS:-300}
+      LOGIN_FAILURE_LIMIT: ${LOGIN_FAILURE_LIMIT:-10}
+      LOGIN_FAILURE_WINDOW_SECONDS: ${LOGIN_FAILURE_WINDOW_SECONDS:-900}
+      LOGIN_BLOCK_SECONDS: ${LOGIN_BLOCK_SECONDS:-900}
+      IP_LOGIN_FAILURE_LIMIT: ${IP_LOGIN_FAILURE_LIMIT:-30}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN}
+      TRUST_PROXY_CLIENT_IP: ${TRUST_PROXY_CLIENT_IP:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed_rbac && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    networks:
+      - app
+      - data
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  web:
+    build:
+      context: ./apps/web
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      API_INTERNAL_URL: http://api:8000
+      NODE_ENV: production
+      TRUSTED_PROXY_CONFIGURED: ${TRUSTED_PROXY_CONFIGURED:-false}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks:
+      - app
+
+volumes:
+  postgres_data:
+
+networks:
+  app:
+    internal: true
+  data:
+    internal: true
