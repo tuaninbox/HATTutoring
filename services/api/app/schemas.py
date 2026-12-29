@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -23,6 +24,35 @@ class LoginRequest(BaseModel):
 class LoginResponse(BaseModel):
     user_id: UUID
     csrf_token: str
+
+
+class ProvisionAccountRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=80)
+    password: str = Field(min_length=12, max_length=128)
+    tenant_id: UUID | None = None
+    tenant_role: Literal["operator", "teacher"] | None = None
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("Username must contain at least 3 characters")
+        return normalized
+
+    @field_validator("tenant_role")
+    @classmethod
+    def require_tenant_for_role(cls, value: str | None, info):
+        if value is not None and info.data.get("tenant_id") is None:
+            raise ValueError("A tenant is required when assigning a tenant role")
+        return value
+
+
+class ProvisionedAccount(BaseModel):
+    user_id: UUID
+    username: str
+    tenant_id: UUID | None = None
+    tenant_role: str | None = None
 
 
 class TenantSummary(BaseModel):

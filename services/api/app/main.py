@@ -40,12 +40,15 @@ from app.schemas import (
     LoginResponse,
     MembershipGrantRequest,
     MembershipSummary,
+    ProvisionAccountRequest,
+    ProvisionedAccount,
     TenantSummary,
 )
 from app.security import (
     as_utc,
     clear_auth_cookie,
     clear_login_failures,
+    create_password_hash,
     derive_session_csrf,
     get_active_session,
     hash_token,
@@ -302,6 +305,79 @@ def auth_me(
         username=auth.user.username,
         platform_roles=sorted(platform_roles),
         memberships=memberships,
+    )
+
+
+@app.post(
+    "/api/v1/admin/accounts",
+    response_model=ProvisionedAccount,
+    status_code=201,
+)
+def provision_account(
+    payload: ProvisionAccountRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> ProvisionedAccount:
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "create_account_all")
+
+    tenant = None
+    role = None
+    if payload.tenant_id is not None:
+        tenant = db.get(Tenant, payload.tenant_id)
+        if tenant is None or not tenant.is_active:
+            raise HTTPException(status_code=404, detail="Tenant not found")
+    if payload.tenant_role is not None:
+        role = db.scalar(
+            select(Role).where(
+                Role.scope == "tenant", Role.code == payload.tenant_role
+            )
+        )
+        if role is None:
+            raise HTTPException(status_code=422, detail="Invalid tenant role")
+
+    username = payload.username.strip()
+    user = User(
+        username=username,
+        username_normalized=username.casefold(),
+        password_hash=create_password_hash(payload.password),
+        is_active=True,
+    )
+    db.add(user)
+    try:
+        db.flush()
+        if tenant is not None:
+            membership = TenantMembership(tenant_id=tenant.id, user_id=user.id)
+            db.add(membership)
+            db.flush()
+            if role is not None:
+                db.add(
+                    TenantRoleGrant(
+                        tenant_id=tenant.id,
+                        membership_id=membership.id,
+                        role_id=role.id,
+                        granted_by=auth.user.id,
+                    )
+                )
+        add_audit_event(
+            db,
+            "account_provisioned",
+            "user",
+            actor_user_id=auth.user.id,
+            tenant_id=tenant.id if tenant else None,
+            resource_id=user.id,
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Username already exists") from exc
+
+    return ProvisionedAccount(
+        user_id=user.id,
+        username=user.username,
+        tenant_id=tenant.id if tenant else None,
+        tenant_role=role.code if role else None,
     )
 
 

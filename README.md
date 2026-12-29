@@ -1,8 +1,8 @@
 # AI Tutor
 
-Phase 2 foundations for the AI Tutor application. The repository currently contains a
-FastAPI data/authentication service, a minimal Next.js 15 same-origin BFF, PostgreSQL,
-and Alembic-owned schema migrations.
+AI Tutor includes a FastAPI authentication and account service, a Next.js 15 same-origin
+web app, PostgreSQL, and Alembic-owned schema migrations. The web app supports sign-in
+and platform-admin provisioning of user accounts.
 
 ## Architecture
 
@@ -39,7 +39,12 @@ and Alembic-owned schema migrations.
    docker compose exec -it api python -m app.bootstrap_admin
    ```
 
-5. To purge expired account archives, run the API-owned purge command on a scheduled basis:
+5. Open `http://localhost:3000` and sign in with the platform Admin account. From the
+   signed-in page, platform Admins can create user accounts and optionally assign them
+   to a tenant as an Operator or Teacher. Student and Parent onboarding requires the
+   profile and verified-consent flows and is not part of this account form.
+
+6. To purge expired account archives, run the API-owned purge command on a scheduled basis:
 
    ```sh
    docker compose exec api python -m app.archive
