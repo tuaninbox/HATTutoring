@@ -27,10 +27,7 @@ class Settings(BaseSettings):
     @classmethod
     def validate_public_origin(cls, value: str) -> str:
         parsed = urlsplit(value)
-        local_hosts = {"localhost", "127.0.0.1", "::1"}
-        valid_scheme = parsed.scheme == "https" or (
-            parsed.scheme == "http" and parsed.hostname in local_hosts
-        )
+        valid_scheme = parsed.scheme in {"http", "https"}
         if (
             not valid_scheme
             or not parsed.netloc
@@ -40,7 +37,7 @@ class Settings(BaseSettings):
             or parsed.username
             or parsed.password
         ):
-            raise ValueError("PUBLIC_ORIGIN must use HTTPS except for local development")
+            raise ValueError("PUBLIC_ORIGIN must be an HTTP or HTTPS origin")
         return f"{parsed.scheme}://{parsed.netloc}"
 
     @model_validator(mode="after")

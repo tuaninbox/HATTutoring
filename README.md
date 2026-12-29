@@ -28,7 +28,11 @@ and Alembic-owned schema migrations.
    ```
 
    Compose applies Alembic migrations and seeds the RBAC catalog before starting the API.
-   Only the web service publishes a host port (`localhost:3000`).
+   The web service publishes port `3000` on the host. Open `http://localhost:3000`
+   on the Docker host. To use it from another machine on your trusted LAN, set
+   `PUBLIC_ORIGIN` to `http://<host-LAN-IP>:3000` and `COOKIE_SECURE=false` in `.env`,
+   then recreate the services. Use HTTPS and secure cookies for access beyond a trusted
+   local network.
 4. Create the first platform Admin using a hidden password prompt:
 
    ```sh
