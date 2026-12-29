@@ -75,6 +75,5 @@ volumes:
 
 networks:
   app:
-    internal: true
   data:
     internal: true
