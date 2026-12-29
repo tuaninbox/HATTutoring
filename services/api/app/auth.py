@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import AuthSession, User
-from app.security import get_active_session
+from app.security import get_active_session, session_cookie_name
 
 
 @dataclass(frozen=True)
@@ -16,7 +16,7 @@ class AuthContext:
 
 
 def require_auth(request: Request, db: Session = Depends(get_db)) -> AuthContext:
-    active = get_active_session(db, request.cookies.get("__Host-session"))
+    active = get_active_session(db, request.cookies.get(session_cookie_name()))
     db.commit()
     if active is None:
         raise HTTPException(

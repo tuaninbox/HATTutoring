@@ -55,10 +55,12 @@ from app.security import (
     issue_preauth_challenge,
     issue_session,
     login_throttle_blocked,
+    preauth_cookie_name,
     record_login_failure,
     require_origin,
     require_permission,
     set_auth_cookie,
+    session_cookie_name,
     user_has_permission,
     validate_preauth_challenge,
     validate_session_csrf,
@@ -160,10 +162,11 @@ def csrf_bootstrap(
     response: Response,
     db: Session = Depends(get_db),
 ) -> CSRFResponse:
-    active = get_active_session(db, request.cookies.get("__Host-session"))
+    session_name = session_cookie_name()
+    active = get_active_session(db, request.cookies.get(session_name))
     if active is not None:
         auth_session, _ = active
-        token = derive_session_csrf(request.cookies["__Host-session"])
+        token = derive_session_csrf(request.cookies[session_name])
         auth_session.csrf_hash = hash_token(token)
         db.commit()
         return CSRFResponse(csrf_token=token)
@@ -171,11 +174,11 @@ def csrf_bootstrap(
     cookie_value, csrf_value = issue_preauth_challenge(db)
     set_auth_cookie(
         response,
-        "__Host-preauth",
+        preauth_cookie_name(),
         cookie_value,
         settings.preauth_timeout_seconds,
     )
-    clear_auth_cookie(response, "__Host-session")
+    clear_auth_cookie(response, session_name)
     return CSRFResponse(csrf_token=csrf_value)
 
 
@@ -189,7 +192,7 @@ def login(
     require_origin(request)
     challenge = validate_preauth_challenge(
         db,
-        request.cookies.get("__Host-preauth"),
+        request.cookies.get(preauth_cookie_name()),
         request.headers.get("x-csrf-token"),
     )
     normalized_username = payload.username.casefold()
@@ -236,11 +239,11 @@ def login(
     db.commit()
     set_auth_cookie(
         response,
-        "__Host-session",
+        session_cookie_name(),
         session_value,
         settings.session_absolute_timeout_seconds,
     )
-    clear_auth_cookie(response, "__Host-preauth")
+    clear_auth_cookie(response, preauth_cookie_name())
     return LoginResponse(user_id=user.id, csrf_token=csrf_value)
 
 
@@ -255,7 +258,7 @@ def logout(
     auth.session.revoked_at = utcnow()
     add_audit_event(db, "logout", "authentication", actor_user_id=auth.user.id)
     db.commit()
-    clear_auth_cookie(response, "__Host-session")
+    clear_auth_cookie(response, session_cookie_name())
     return response
 
 
@@ -622,7 +625,7 @@ def archive_own_account(
     require_csrf(request, db, auth)
     archive = archive_user(db, auth.user, actor_user_id=auth.user.id)
     db.commit()
-    clear_auth_cookie(response, "__Host-session")
+    clear_auth_cookie(response, session_cookie_name())
     return ArchiveResponse(
         archive_id=archive.id,
         archived_at=archive.archived_at.isoformat(),

@@ -82,6 +82,14 @@ def require_origin(request: Request) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid request origin")
 
 
+def session_cookie_name() -> str:
+    return "__Host-session" if get_settings().cookie_secure else "session"
+
+
+def preauth_cookie_name() -> str:
+    return "__Host-preauth" if get_settings().cookie_secure else "preauth"
+
+
 def set_auth_cookie(response: Response, cookie_name: str, value: str, max_age: int) -> None:
     response.set_cookie(
         key=cookie_name,

@@ -10,7 +10,7 @@ const FORWARDED_HEADERS = [
   "origin",
   "x-csrf-token"
 ] as const;
-const AUTH_COOKIES = new Set(["__Host-preauth", "__Host-session"]);
+const AUTH_COOKIES = new Set(["__Host-preauth", "__Host-session", "preauth", "session"]);
 
 type RouteContext = { params: Promise<{ path: string[] }> };
 
