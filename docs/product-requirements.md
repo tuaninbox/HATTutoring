@@ -162,9 +162,19 @@ Support these answer types:
 - Free text
 - Numeric
 
+### Answer evaluation rules
+
+- Each question must have a server-controlled answer key or rubric. Never use an answer key supplied by the student to score their response.
+- Multiple-choice responses are correct only when the selected option matches the answer key.
+- Numeric responses must be parsed and compared using the question's declared precision and tolerance. Treat mathematically equivalent forms as equal where the question allows them (for example, `0.5` and `1/2`); do not apply a tolerance that changes the intended skill being assessed.
+- Free-text responses must be evaluated against the question rubric, including accepted equivalent wording and required concepts. Ignore harmless differences in capitalization, whitespace, and punctuation. Do not require one exact phrase when the rubric permits equivalent wording.
+- Evaluation returns `correct`, `partially_correct`, `incorrect`, or `uncertain`, with a confidence value and a short reason. Use `uncertain` when the answer is ambiguous, unsupported by the rubric, or confidence is below 0.80; ask a neutral clarification or offer teacher review rather than confidently marking it wrong.
+- Partial credit is available only when the rubric defines criteria and weights. Show the student which part they demonstrated and what remains, in age-appropriate language.
+- Preserve the submitted answer as the learning event. Do not silently rewrite it before evaluation. Do not expose the answer key in student-facing data before the learning flow permits it.
+
 ## Misconception Detection and Remediation
 
-The system should not simply mark answers as correct or incorrect. When a student provides an incorrect answer, the AI must:
+The system should not simply mark answers as correct or incorrect. When a response is confidently incorrect, the AI must:
 
 1. Analyze the student's answer.
 2. Identify the likely misconception or misunderstanding.
@@ -172,20 +182,25 @@ The system should not simply mark answers as correct or incorrect. When a studen
 4. Guide the student toward the correct reasoning process.
 5. Encourage learning rather than simply revealing the answer.
 
-For example, if the question is `24 ÷ 6 = ?` and the student answers `6`, explain that they may have multiplied instead of divided. Guide them to count groups of 6 in 24, then explain that there are 4 groups.
+For example, if the question is `24 ÷ 6 = ?` and the student answers `6`, explain that they may have multiplied instead of divided and guide them to count groups of 6 in 24. Save the result (4 groups) for the Explain flow or the end-of-question reveal step.
 
-For `3/4 + 1/4`, if the student answers `2/8`, explain that they may have added the denominators. Show that when fractions have the same denominator, only the numerators are added, so `3/4 + 1/4 = 4/4 = 1`.
+For `3/4 + 1/4`, if the student answers `2/8`, the feedback may say they may have added the denominators and guide them to compare the denominator sizes. The worked result (`4/4 = 1`) belongs in the Explain flow, after the student requests it or reaches the end-of-question reveal step.
 
 Requirements:
 
-- Explain why the answer is incorrect.
+- For a confidently incorrect answer, explain the likely reasoning issue without revealing the final answer; for an uncertain evaluation, ask a neutral follow-up instead of asserting why it is wrong.
 - Identify common misconceptions.
 - Provide corrective feedback.
 - Adapt the explanation to the student's year level.
 - Encourage learning and confidence.
 - Avoid simply saying "Incorrect".
 - Focus on teaching rather than grading.
-- Generate the misconception explanation before revealing the final answer whenever possible.
+- Refer to the student's actual response and the current question; do not invent reasoning the student did not show.
+- Describe a misconception as a possibility, not a fact. Name a specific misconception only when evaluation confidence is at least 0.80 and the evidence supports it; otherwise ask a guiding question or say what is unclear.
+- Give one actionable next step that helps the student try the reasoning again.
+- Do not reveal the final answer in feedback after an incorrect response. Reveal it only after the student selects Explain or reaches the explicitly defined end-of-question reveal step.
+- Use the misconception explanation before revealing the final answer.
+- Keep feedback supportive and avoid language that shames or labels the student.
 
 ## Progressive Hint System
 
@@ -195,7 +210,7 @@ Hints must progressively reveal information. For `24 ÷ 6 = ?`, for example:
 - Hint 2: "What number multiplied by 6 equals 24?"
 - Explain: Solve the problem step by step.
 
-The AI must never reveal the full answer in Hint 1.
+Hint 1 gives a strategy or concept and must not state the final answer or an equivalent expression that directly gives it. Hint 2 may provide a more specific intermediate step but must still not state the final answer. Explain may show the complete worked solution. Validate generated hints against the answer key and reject or regenerate a hint that leaks the answer; if validation still fails, provide a safe deterministic fallback or make the hint unavailable with a clear retry option.
 
 ## Age-Appropriate Explanation Engine
 
@@ -215,14 +230,19 @@ For example, use "Think about what number times 6 gives us 24" instead of "Apply
 
 Adjust difficulty automatically:
 
-- Three correct answers in a row: increase difficulty slightly.
-- Three incorrect answers in a row: reduce difficulty slightly.
+- Track difficulty per student and topic on a bounded five-level scale, where each topic has a documented mapping from levels to its question bank or generation criteria. Never move below level 1 or above level 5.
+- Three consecutive correct first-attempt answers without using a hint: increase that topic's difficulty by one level and reset the streak.
+- Three consecutive incorrect first-attempt answers: decrease that topic's difficulty by one level and reset the streak.
+- A first-attempt incorrect answer resets the correct streak; a first-attempt correct answer resets the incorrect streak. Answers submitted after a hint, and `uncertain` evaluations, do not change either streak. They may still contribute to progress and mastery records under the documented mastery calculation.
+- Do not change difficulty when a topic is already at the relevant scale boundary.
 
 Track mastery levels. Topics should move between:
 
 - Learning
 - Improving
 - Mastered
+
+Define the mastery calculation before implementation, including the evidence window, treatment of hints and partial credit, and the threshold for entering or leaving each state. Do not infer mastery from the three-answer difficulty streak alone.
 
 ## Parent Dashboard
 

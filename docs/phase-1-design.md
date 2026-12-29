@@ -124,6 +124,16 @@ The BFF must not cache authenticated responses, strip required CSRF or `Set-Cook
 - A guardian link cannot become active until the verified-contact invitation is accepted and the relationship is confirmed. Consent version, timestamp, and actor are recorded; student-account activation and AI processing are blocked until documented consent exists.
 - Account closure immediately revokes sessions and blocks ordinary access. Associated account, answer, saved prompt, and learning-history data enters archive mode for the configured retention period; after expiry it is purged or irreversibly anonymized. Test the default and a non-default `ARCHIVE_RETENTION_DAYS` value.
 
+### Learning behavior acceptance tests (Phases 4–5)
+
+- Multiple-choice evaluation matches only the server-side answer key. Numeric tests cover exact values, configured tolerance boundaries, equivalent forms where allowed, and values just outside tolerance. Free-text tests cover accepted equivalent wording, harmless punctuation/case/spacing differences, missing rubric concepts, and unsupported or ambiguous answers.
+- Evaluation returns only `correct`, `partially_correct`, `incorrect`, or `uncertain`. Ambiguous/unsupported cases and confidence below 0.80 return `uncertain` with a neutral clarification or teacher-review path; they are not presented as confidently wrong. Partial credit is returned only for a rubric with explicit criteria and weights.
+- Student-submitted answers are preserved as submitted learning events. Test that answer keys are absent from student-facing responses until the permitted reveal step.
+- Misconception feedback refers to the actual question and response, states a misconception as possible, and gives one actionable next step. At confidence below 0.80, it asks a guiding question or explains uncertainty rather than naming a misconception.
+- For a defined hint test set, Hint 1 contains no final answer or equivalent expression; Hint 2 contains no final answer. A deliberately leaking generated hint is rejected or regenerated, and a second failure uses the safe fallback or unavailable-hint response. Explain may provide the worked solution only at the defined reveal step.
+- Given fixed answer sequences, difficulty changes only after three consecutive correct unhinted first attempts (up one level) or three consecutive incorrect first attempts (down one level). Hinted answers and uncertain evaluations do not change streaks; opposite first-attempt results reset the other streak; levels remain within 1–5.
+- Mastery state is calculated independently from the difficulty streak. Tests cover the documented evidence window, partial-credit and hint treatment, and entry/exit thresholds for Learning, Improving, and Mastered.
+
 This is a design-stage assessment, not a penetration test or compliance determination. Revisit the threat model when deployment topology, privacy/consent review, data retention, and upload scope are finalized.
 
 ## 5. Database design
@@ -367,7 +377,7 @@ Proposed baseline for the initial single-host Docker Compose deployment; approve
 | D11 | Question generation synchronous or job-based; expected latency/volume | Start with bounded request; async job may be introduced if latency warrants. | Phase 3/4 |
 | D12 | Whether original sample text and full prompts/outputs are persisted | Never persist raw provider payloads; discard source sample unless explicitly saved. Saved prompts/question text and learning history are archived for the configured retention period. | Phase 3/4 |
 | D13 | Direct teacher-to-student assignment in addition to classes | Class assignment primary; direct relation may be added. | Phase 4 |
-| D14 | Exact answer-key/rubric representation and free-text evaluation policy | Typed question kinds and server-controlled answer keys. | Phase 4 |
+| D14 | Exact answer-key/rubric representation and free-text evaluation policy | Server-controlled answer keys/rubrics; type-specific matching; explicit partial-credit criteria; `uncertain` below 0.80 confidence or for ambiguous/unsupported responses. | Define rubric schema and curriculum-specific numeric tolerances before Phase 4 |
 | D15 | Observability provider, audit retention/access and alert thresholds | Structured redacted logs and append-oriented audit records; select provider, retention, and destinations before production. | Phase 2/6 |
 | D16 | Availability target, backup RPO/RTO and disaster recovery owner | Proposed in Section 10: no SLA, 99.0% monthly objective, 24-hour RPO, 8-business-hour RTO, daily off-host backups, and named primary/backup operators. Approval required. | Before production |
 
