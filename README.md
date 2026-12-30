@@ -31,8 +31,7 @@ and platform-admin provisioning of user accounts.
    The web service publishes port `3000` on the host. Open `http://localhost:3000`
    on the Docker host. To use it from another machine on your trusted LAN, set
    `PUBLIC_ORIGIN` to `http://<host-LAN-IP>:3000` and `COOKIE_SECURE=false` in `.env`,
-   then recreate the services. Use HTTPS and secure cookies for access beyond a trusted
-   local network.
+   then recreate the services. For HTTPS domain access, see the section below.
 4. Create the first platform Admin using a hidden password prompt:
 
    ```sh
@@ -68,15 +67,56 @@ docker compose exec -it api python -m app.recover_admin
 The command asks for the archived Admin username and a new password. It only works when
 no active platform Admin exists and an unexpired archive is still available.
 
-The Compose file is a local development topology, not a production deployment. Before
-production, add the approved TLS reverse proxy, configure trusted proxy forwarding, provide
-verified-email delivery and recovery, designate tenant support approvers, and complete
-the privacy/consent review. IP-based login throttling is disabled unless both
+The Compose file is a local development topology. Before production, configure trusted
+proxy forwarding, provide verified-email delivery and recovery, designate tenant support
+approvers, and complete the privacy/consent review. IP-based login throttling is disabled unless both
 `TRUSTED_PROXY_CONFIGURED` and `TRUST_PROXY_CLIENT_IP` are enabled; only enable them when
 the edge proxy replaces client-supplied `X-Forwarded-For` with a single validated address.
 With that trusted proxy enabled, the default IP threshold is 30 failures in 15 minutes;
 per-account throttling is 10 failures in 15 minutes with a 15-minute temporary block.
 These limits are configurable through the matching variables in `.env`.
+
+## HTTPS proxy for `tutor.tuan.au`
+
+Compose includes an Nginx profile that serves `tutor.tuan.au` on HTTPS port `443` and
+redirects HTTP port `80` to HTTPS. It proxies requests to the Next.js web service. The
+certificate and private key are read from the host's `/etc/letsencrypt` directory.
+
+1. Point the domain's DNS A record to the Docker host and allow inbound TCP ports `80`
+   and `443` through the host and network firewalls.
+2. Obtain a Let's Encrypt certificate on the Docker host. For the initial standalone
+   issuance, port `80` must be free:
+
+   ```sh
+   sudo certbot certonly --standalone -d tutor.tuan.au
+   ```
+
+   The certificate must be available at
+   `/etc/letsencrypt/live/tutor.tuan.au/fullchain.pem` and the private key at
+   `/etc/letsencrypt/live/tutor.tuan.au/privkey.pem` before starting the Nginx profile.
+3. Set these values in `.env`:
+
+   ```dotenv
+   PUBLIC_ORIGIN=https://tutor.tuan.au
+   COOKIE_SECURE=true
+   TRUSTED_PROXY_CONFIGURED=true
+   TRUST_PROXY_CLIENT_IP=true
+   ```
+
+   Nginx replaces `X-Forwarded-For` with the connected client address before forwarding
+   traffic. These settings let the web proxy and API use that validated address.
+4. Start the app with the HTTPS profile:
+
+   ```sh
+   docker compose --profile https up --build -d
+   ```
+
+   Open `https://tutor.tuan.au`. After a certificate renewal, reload Nginx so it picks
+   up the renewed files:
+
+   ```sh
+   docker compose --profile https exec -T nginx nginx -s reload
+   ```
 
 ## API foundation
 

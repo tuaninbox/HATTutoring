@@ -70,6 +70,23 @@ services:
     networks:
       - app
 
+  nginx:
+    image: nginx:stable-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - web
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    networks:
+      - app
+
 volumes:
   postgres_data:
 
