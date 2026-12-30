@@ -26,10 +26,10 @@ button { cursor: pointer; }
 .button-quiet { background: transparent; color: var(--green); border: 1px solid var(--line); }
 .button-quiet:hover:not(:disabled) { background: var(--mint); }
 .user-menu-wrap { position: relative; }
-.user-menu-trigger { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 9px; min-height: 42px; padding: 0 13px; color: var(--ink); background: white; font-weight: 700; }
+.user-menu-trigger { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 9px; min-height: 42px; padding: 0 13px; color: var(--ink); background: white; font-size: 22px; font-weight: 700; }
 .user-menu-trigger:hover, .user-menu-trigger[aria-expanded="true"] { border-color: #9fc4b1; background: #f1f8f3; }
 .user-menu { position: absolute; z-index: 10; top: calc(100% + 8px); right: 0; min-width: 170px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: white; box-shadow: 0 12px 32px rgba(24, 43, 39, .14); }
-.user-menu button { display: block; width: 100%; padding: 10px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; font-weight: 600; }
+.user-menu button { display: block; width: 100%; padding: 10px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; font-size: 22px; font-weight: 600; }
 .user-menu button:hover:not(:disabled) { background: var(--mint); color: var(--green-dark); }
 .login-layout { display: grid; grid-template-columns: 1.2fr .8fr; gap: clamp(36px, 8vw, 110px); align-items: center; min-height: 590px; padding: 54px 0 80px; }
 .intro h1, .welcome h1 { font: 800 clamp(42px, 6vw, 66px)/1.05 ui-sans-serif, system-ui, sans-serif; letter-spacing: -3px; margin: 13px 0 18px; }
@@ -78,7 +78,7 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .danger-panel h2 { margin-bottom: 7px; }
 .danger-panel p:last-child { margin-bottom: 0; }
 .section-nav { display: flex; gap: 6px; margin: 0 0 18px; border-bottom: 1px solid var(--line); }
-.section-nav button { color: var(--muted); border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 12px 15px; font-size: 13px; font-weight: 700; }
+.section-nav button { color: var(--muted); border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 12px 15px; font-size: 16px; font-weight: 700; }
 .section-nav button:hover, .section-nav button.active { color: var(--green); }
 .section-nav button.active { border-bottom-color: var(--green); }
 .overview-panel h2 { margin-bottom: 8px; }
