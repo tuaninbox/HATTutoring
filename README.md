@@ -40,9 +40,11 @@ and platform-admin provisioning of user accounts.
    ```
 
 5. Open `http://localhost:3000` and sign in with the platform Admin account. From the
-   signed-in page, platform Admins can create user accounts and optionally assign them
-   to a tenant as an Operator or Teacher. Student and Parent onboarding requires the
-   profile and verified-consent flows and is not part of this account form.
+   signed-in page, platform Admins can create tenants, provision user accounts, assign
+   tenant roles, update tenant access, archive accounts, and restore accounts during
+   the retention period. Operator and Teacher roles are available in the account form.
+   Student and Parent onboarding requires profile and verified-consent flows and cannot
+   be granted from this form.
 
 6. To purge expired account archives, run the API-owned purge command on a scheduled basis:
 

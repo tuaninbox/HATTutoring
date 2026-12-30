@@ -32,6 +32,8 @@ from app.models import (
     utcnow,
 )
 from app.schemas import (
+    AdminAccountSummary,
+    AdminArchiveSummary,
     ArchiveResponse,
     CreateTenantRequest,
     CSRFResponse,
@@ -326,18 +328,18 @@ def provision_account(
     require_permission(db, auth.user.id, "create_account_all")
 
     tenant = None
-    role = None
+    roles: list[Role] = []
     if payload.tenant_id is not None:
         tenant = db.get(Tenant, payload.tenant_id)
         if tenant is None or not tenant.is_active:
             raise HTTPException(status_code=404, detail="Tenant not found")
-    if payload.tenant_role is not None:
-        role = db.scalar(
+    if payload.tenant_roles:
+        roles = db.scalars(
             select(Role).where(
-                Role.scope == "tenant", Role.code == payload.tenant_role
+                Role.scope == "tenant", Role.code.in_(payload.tenant_roles)
             )
-        )
-        if role is None:
+        ).all()
+        if {role.code for role in roles} != set(payload.tenant_roles):
             raise HTTPException(status_code=422, detail="Invalid tenant role")
 
     username = payload.username.strip()
@@ -354,7 +356,7 @@ def provision_account(
             membership = TenantMembership(tenant_id=tenant.id, user_id=user.id)
             db.add(membership)
             db.flush()
-            if role is not None:
+            for role in roles:
                 db.add(
                     TenantRoleGrant(
                         tenant_id=tenant.id,
@@ -380,8 +382,26 @@ def provision_account(
         user_id=user.id,
         username=user.username,
         tenant_id=tenant.id if tenant else None,
-        tenant_role=role.code if role else None,
+        tenant_roles=sorted(role.code for role in roles),
     )
+
+
+@app.get("/api/v1/admin/accounts", response_model=list[AdminAccountSummary])
+def list_admin_accounts(
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> list[AdminAccountSummary]:
+    require_permission(db, auth.user.id, "manage_account_all")
+    users = db.scalars(select(User).order_by(User.username_normalized)).all()
+    return [
+        AdminAccountSummary(
+            user_id=user.id,
+            username=user.username,
+            is_active=user.is_active,
+            archived_at=user.archived_at,
+        )
+        for user in users
+    ]
 
 
 @app.get("/api/v1/tenants", response_model=list[TenantSummary])
@@ -689,6 +709,34 @@ def restore_archive(
     )
     db.commit()
     return Response(status_code=204)
+
+
+@app.get("/api/v1/admin/archives", response_model=list[AdminArchiveSummary])
+def list_restorable_archives(
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> list[AdminArchiveSummary]:
+    require_permission(db, auth.user.id, "manage_account_all")
+    rows = db.execute(
+        select(AccountArchive, User.username)
+        .outerjoin(User, User.id == AccountArchive.user_id)
+        .where(
+            AccountArchive.restored_at.is_(None),
+            AccountArchive.purged_at.is_(None),
+            AccountArchive.purge_after > utcnow(),
+        )
+        .order_by(AccountArchive.archived_at.desc())
+    ).all()
+    return [
+        AdminArchiveSummary(
+            archive_id=archive.id,
+            user_id=archive.user_id,
+            username=username,
+            archived_at=archive.archived_at,
+            purge_after=archive.purge_after,
+        )
+        for archive, username in rows
+    ]
 
 
 def archive_user(db: Session, user: User, actor_user_id: UUID | None) -> AccountArchive:

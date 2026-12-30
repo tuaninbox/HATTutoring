@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -30,7 +31,7 @@ class ProvisionAccountRequest(BaseModel):
     username: str = Field(min_length=3, max_length=80)
     password: str = Field(min_length=12, max_length=128)
     tenant_id: UUID | None = None
-    tenant_role: Literal["operator", "teacher"] | None = None
+    tenant_roles: list[Literal["operator", "teacher"]] = Field(default_factory=list, max_length=2)
 
     @field_validator("username")
     @classmethod
@@ -40,10 +41,12 @@ class ProvisionAccountRequest(BaseModel):
             raise ValueError("Username must contain at least 3 characters")
         return normalized
 
-    @field_validator("tenant_role")
+    @field_validator("tenant_roles")
     @classmethod
-    def require_tenant_for_role(cls, value: str | None, info):
-        if value is not None and info.data.get("tenant_id") is None:
+    def validate_tenant_roles(cls, value: list[str], info):
+        if len(value) != len(set(value)):
+            raise ValueError("Duplicate tenant roles are not allowed")
+        if value and info.data.get("tenant_id") is None:
             raise ValueError("A tenant is required when assigning a tenant role")
         return value
 
@@ -52,7 +55,22 @@ class ProvisionedAccount(BaseModel):
     user_id: UUID
     username: str
     tenant_id: UUID | None = None
-    tenant_role: str | None = None
+    tenant_roles: list[str]
+
+
+class AdminAccountSummary(BaseModel):
+    user_id: UUID
+    username: str
+    is_active: bool
+    archived_at: datetime | None
+
+
+class AdminArchiveSummary(BaseModel):
+    archive_id: UUID
+    user_id: UUID | None
+    username: str | None
+    archived_at: datetime
+    purge_after: datetime
 
 
 class TenantSummary(BaseModel):
