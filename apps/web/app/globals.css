@@ -34,7 +34,7 @@ button { cursor: pointer; }
 .login-layout { display: grid; grid-template-columns: 1.2fr .8fr; gap: clamp(36px, 8vw, 110px); align-items: center; min-height: 590px; padding: 54px 0 80px; }
 .intro h1, .welcome h1 { font: 800 clamp(42px, 6vw, 66px)/1.05 ui-sans-serif, system-ui, sans-serif; letter-spacing: -3px; margin: 13px 0 18px; }
 .intro .muted { max-width: 360px; font-size: 20px; line-height: 1.65; }
-.eyebrow { color: var(--green); text-transform: uppercase; font-size: 11px; letter-spacing: 1.5px; font-weight: 700; margin: 0 0 8px; }
+.eyebrow { color: var(--green); text-transform: uppercase; font-size: 14px; letter-spacing: 1.5px; font-weight: 700; margin: 0 0 8px; }
 .muted { color: var(--muted); }
 .panel { background: var(--white); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 16px 45px rgba(24, 43, 39, .045); padding: 27px; }
 .login-panel h2, .panel h2 { font: 700 25px ui-sans-serif, system-ui, sans-serif; letter-spacing: -.7px; margin: 0 0 23px; }
