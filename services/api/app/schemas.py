@@ -186,6 +186,21 @@ class ProvisionStudentRequest(BaseModel):
             raise ValueError("Username must contain at least 3 characters")
         return normalized
 
+    @field_validator("email")
+    @classmethod
+    def normalize_student_email(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return validate_email_address(value)
+
+    @field_validator("consent_version")
+    @classmethod
+    def normalize_student_consent_version(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Consent version cannot be empty")
+        return normalized
+
 
 class ProvisionTenantAccountRequest(BaseModel):
     username: str = Field(min_length=3, max_length=80)
@@ -214,21 +229,6 @@ class ProvisionTenantAccountRequest(BaseModel):
         if len(values) != len(set(values)):
             raise ValueError("Duplicate roles are not allowed")
         return values
-
-    @field_validator("email")
-    @classmethod
-    def normalize_student_email(cls, value: str | None) -> str | None:
-        if value is None or not value.strip():
-            return None
-        return validate_email_address(value)
-
-    @field_validator("consent_version")
-    @classmethod
-    def normalize_student_consent_version(cls, value: str) -> str:
-        normalized = value.strip()
-        if not normalized:
-            raise ValueError("Consent version cannot be empty")
-        return normalized
 
 
 class MembershipSummary(BaseModel):
