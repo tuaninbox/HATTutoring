@@ -5,7 +5,7 @@ from time import perf_counter
 from typing import NoReturn
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
@@ -44,14 +44,18 @@ from app.schemas import (
     LoginResponse,
     MembershipGrantRequest,
     MembershipSummary,
+    OverviewResponse,
     ProvisionAccountRequest,
     ProvisionedAccount,
     ProvisionStudentRequest,
+    ProvisionTenantAccountRequest,
     TenantAccountSummary,
+    TenantAccountTablePage,
     TenantSummary,
     UpdateEmailRequest,
     UpdateManagedAccountRequest,
     UpdateTenantRequest,
+    UpdateTimezoneRequest,
 )
 from app.security import (
     as_utc,
@@ -316,9 +320,121 @@ def auth_me(
         user_id=auth.user.id,
         username=auth.user.username,
         email=auth.user.email,
+        timezone=auth.user.timezone,
         platform_roles=sorted(platform_roles),
         memberships=memberships,
     )
+
+
+@app.get("/api/v1/overview", response_model=OverviewResponse)
+def get_overview(
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> OverviewResponse:
+    roles = ("admin", "operator", "teacher", "parent", "student")
+    active_counts = dict.fromkeys(roles, 0)
+    archived_counts = dict.fromkeys(roles, 0)
+    is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
+    if is_admin:
+        tenant_ids = list(db.scalars(select(Tenant.id).where(Tenant.is_active.is_(True))).all())
+    else:
+        tenant_ids = list(db.scalars(
+            select(TenantMembership.tenant_id)
+            .join(Tenant, Tenant.id == TenantMembership.tenant_id)
+            .where(
+                TenantMembership.user_id == auth.user.id,
+                TenantMembership.status == "active",
+                Tenant.is_active.is_(True),
+            )
+        ).all())
+
+    admin_ids = platform_role_user_ids(db, "admin", None if is_admin else auth.user.id)
+    active_counts["admin"] = count_users_by_status(db, admin_ids, archived=False)
+    archived_counts["admin"] = count_users_by_status(db, admin_ids, archived=True)
+    for role_code in roles:
+        if role_code == "admin":
+            continue
+        role_user_ids: set[UUID] = set()
+        for tenant_id in tenant_ids:
+            if is_admin:
+                role_user_ids.update(tenant_role_user_ids(db, tenant_id, role_code))
+                continue
+            actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_id)
+            if "operator" in actor_roles or (
+                "teacher" in actor_roles and role_code in {"parent", "student"}
+            ):
+                role_user_ids.update(tenant_role_user_ids(db, tenant_id, role_code))
+            elif role_code in actor_roles and role_code in {"parent", "student"}:
+                role_user_ids.add(auth.user.id)
+        active_counts[role_code] = count_users_by_status(db, role_user_ids, archived=False)
+        archived_counts[role_code] = count_users_by_status(db, role_user_ids, archived=True)
+    organization_total = len(set(tenant_ids))
+    return OverviewResponse(
+        active_accounts_by_role=active_counts,
+        archived_accounts_by_role=archived_counts,
+        organization_total=organization_total,
+    )
+
+
+def platform_role_user_ids(db: Session, role_code: str, user_id: UUID | None) -> set[UUID]:
+    statement = (
+        select(User.id)
+        .join(PlatformRoleGrant, PlatformRoleGrant.user_id == User.id)
+        .join(Role, Role.id == PlatformRoleGrant.role_id)
+        .where(Role.scope == "platform", Role.code == role_code)
+    )
+    if user_id is not None:
+        statement = statement.where(User.id == user_id)
+    return set(db.scalars(statement))
+
+
+def tenant_role_user_ids(db: Session, tenant_id: UUID, role_code: str) -> set[UUID]:
+    return set(
+        db.scalars(
+            select(User.id)
+            .join(TenantMembership, TenantMembership.user_id == User.id)
+            .join(TenantRoleGrant, TenantRoleGrant.membership_id == TenantMembership.id)
+            .join(Role, Role.id == TenantRoleGrant.role_id)
+            .where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.status == "active",
+                TenantRoleGrant.tenant_id == tenant_id,
+                Role.scope == "tenant",
+                Role.code == role_code,
+            )
+        )
+    )
+
+
+def count_users_by_status(db: Session, user_ids: set[UUID], archived: bool) -> int:
+    if not user_ids:
+        return 0
+    statement = select(func.count(func.distinct(User.id))).where(User.id.in_(user_ids))
+    if archived:
+        statement = statement.where(User.archived_at.is_not(None))
+    else:
+        statement = statement.where(User.is_active.is_(True), User.archived_at.is_(None))
+    return db.scalar(statement) or 0
+
+
+@app.patch("/api/v1/auth/account/timezone")
+def update_account_timezone(
+    payload: UpdateTimezoneRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    require_csrf(request, db, auth)
+    auth.user.timezone = payload.timezone
+    add_audit_event(
+        db,
+        "account_timezone_changed",
+        "user",
+        actor_user_id=auth.user.id,
+        resource_id=auth.user.id,
+    )
+    db.commit()
+    return {"timezone": auth.user.timezone}
 
 
 @app.patch("/api/v1/auth/account/email")
@@ -664,12 +780,168 @@ def list_tenant_accounts(
             TenantAccountSummary(
                 user_id=target.id,
                 username=target.username,
-                email=None if is_teacher and not (is_admin or is_operator) else target.email,
+                email=target.email,
                 role_codes=sorted(role_codes),
                 is_active=target.is_active,
             )
         )
     return accounts
+
+
+@app.get(
+    "/api/v1/tenants/{tenant_id}/accounts/table",
+    response_model=TenantAccountTablePage,
+)
+def tenant_account_table(
+    tenant_id: str,
+    search: str | None = Query(default=None, max_length=120),
+    role_code: str | None = Query(default=None, max_length=40),
+    account_status: str = Query(default="all", pattern="^(all|active|archived)$"),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> TenantAccountTablePage:
+    active_accounts = list_tenant_accounts(tenant_id, auth, db)
+    accounts = active_accounts if account_status in {"active", "all"} else []
+    if account_status in {"archived", "all"}:
+        tenant_uuid = parse_tenant_id(tenant_id)
+        is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
+        is_operator = user_has_tenant_permission(
+            db, auth.user.id, tenant_uuid, "manage_account_tenant"
+        )
+        actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+        is_teacher = "teacher" in actor_roles and user_has_tenant_permission(
+            db, auth.user.id, tenant_uuid, "create_account_tenant"
+        )
+        archived_rows = db.execute(
+            select(TenantMembership, User)
+            .join(User, User.id == TenantMembership.user_id)
+            .where(
+                TenantMembership.tenant_id == tenant_uuid,
+                TenantMembership.status == "active",
+                User.archived_at.is_not(None),
+            )
+            .order_by(User.username_normalized)
+        ).all()
+        archived_accounts: list[TenantAccountSummary] = []
+        for _, target in archived_rows:
+            target_roles = get_tenant_role_codes(db, target.id, tenant_uuid)
+            if is_teacher and not (is_admin or is_operator) and (
+                not target_roles.intersection({"parent", "student"})
+                or target_roles.intersection({"operator", "teacher"})
+            ):
+                continue
+            archived_accounts.append(
+                TenantAccountSummary(
+                    user_id=target.id,
+                    username=target.username,
+                    email=target.email,
+                    role_codes=sorted(target_roles),
+                    is_active=False,
+                )
+            )
+        if account_status == "archived":
+            accounts = archived_accounts
+        else:
+            accounts = [*active_accounts, *archived_accounts]
+    if search and search.strip():
+        query = search.strip().casefold()
+        accounts = [
+            account
+            for account in accounts
+            if query in str(account.user_id).casefold()
+            or query in account.username.casefold()
+            or (account.email is not None and query in account.email.casefold())
+        ]
+    if role_code:
+        accounts = [account for account in accounts if role_code in account.role_codes]
+    total = len(accounts)
+    return TenantAccountTablePage(
+        items=accounts[offset : offset + limit],
+        total=total,
+        offset=offset,
+        limit=limit,
+    )
+
+
+@app.post(
+    "/api/v1/tenants/{tenant_id}/accounts",
+    response_model=ProvisionedAccount,
+    status_code=201,
+)
+def provision_tenant_account(
+    tenant_id: str,
+    payload: ProvisionTenantAccountRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> ProvisionedAccount:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    is_operator = "operator" in actor_roles and user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "create_account_tenant"
+    )
+    is_teacher = "teacher" in actor_roles and user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "create_account_tenant"
+    )
+    if not (is_operator or is_teacher):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "tenant_account_create_not_permitted")
+    allowed_roles = {"teacher", "parent"} if is_operator else {"parent"}
+    if not set(payload.tenant_roles).issubset(allowed_roles):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "role_target_not_permitted")
+    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant_uuid, Tenant.is_active.is_(True)))
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    roles = db.scalars(
+        select(Role).where(Role.scope == "tenant", Role.code.in_(payload.tenant_roles))
+    ).all()
+    if {role.code for role in roles} != set(payload.tenant_roles):
+        raise HTTPException(status_code=422, detail="Invalid tenant role")
+
+    username = payload.username.strip()
+    account = User(
+        username=username,
+        username_normalized=username.casefold(),
+        email=payload.email.strip() if payload.email else None,
+        email_normalized=payload.email.strip().casefold() if payload.email else None,
+        password_hash=create_password_hash(payload.password),
+        is_active=True,
+    )
+    db.add(account)
+    try:
+        db.flush()
+        membership = TenantMembership(tenant_id=tenant_uuid, user_id=account.id, status="active")
+        db.add(membership)
+        db.flush()
+        for role in roles:
+            db.add(
+                TenantRoleGrant(
+                    tenant_id=tenant_uuid,
+                    membership_id=membership.id,
+                    role_id=role.id,
+                    granted_by=auth.user.id,
+                )
+            )
+        add_audit_event(
+            db,
+            "tenant_account_provisioned",
+            "user",
+            actor_user_id=auth.user.id,
+            tenant_id=tenant_uuid,
+            resource_id=account.id,
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Username or email already exists") from exc
+    return ProvisionedAccount(
+        user_id=account.id,
+        username=account.username,
+        tenant_id=tenant_uuid,
+        tenant_roles=sorted(payload.tenant_roles),
+    )
 
 
 @app.patch(

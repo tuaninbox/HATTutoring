@@ -77,6 +77,20 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
   for (const value of upstream.headers.getSetCookie()) {
     responseHeaders.append("set-cookie", value);
   }
+  if (
+    request.method === "POST" &&
+    path.join("/") === "v1/auth/logout" &&
+    (upstream.status === 204 || upstream.status === 401)
+  ) {
+    responseHeaders.append(
+      "set-cookie",
+      "__Host-session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax"
+    );
+    responseHeaders.append(
+      "set-cookie",
+      "session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax"
+    );
+  }
 
   const responseBody = upstream.status === 204 ? null : upstream.body;
   return new Response(responseBody, {

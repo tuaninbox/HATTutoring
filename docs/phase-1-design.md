@@ -242,7 +242,8 @@ Base path: `/api/v1`. JSON request/response bodies use snake_case. IDs are opaqu
 | `GET /tenants` | Authenticated; Admin may list all, other users only their memberships | Returns tenants the caller is allowed to select. |
 | `POST /tenants` | Admin | Creates a tenant and initial Operator membership; records an audit event. |
 | `PATCH /tenants/{tenant_id}` | Admin | Edits organization name and slug; records an audit event. |
-| `GET /tenants/{tenant_id}/accounts` | Admin; assigned Operator; Teacher in tenant | Server-paginated and filterable account table with ID, name, email, roles, and organization. Teachers receive only permitted Parent/Student accounts. |
+| `GET /tenants/{tenant_id}/accounts/table` | Admin; assigned Operator; Teacher in tenant | Server-paginated and filterable account table with ID, name, email, roles, selected organization, and status; filters support account ID/name/email, role, organization, and status. Teachers receive only permitted Parent/Student accounts. |
+| `POST /tenants/{tenant_id}/accounts` | Assigned Operator; Teacher in tenant | Provisions an account within the tenant using role allowlists; Operators may create Teacher/Parent accounts and Teachers may create Parent accounts. Student accounts use the linked-student flow. |
 | `GET /admin/accounts` | Admin | Server-paginated and filterable account table across the deployment, with ID, name, email, roles, organization, and status. |
 | `PATCH /tenants/{tenant_id}/accounts/{user_id}` | Admin; assigned Operator; Teacher for Parent/Student in tenant | Edits the account username within the caller's scope; audits the change. |
 | `POST /tenants/{tenant_id}/guardian-links` | Admin; assigned Operator | Links existing Parent and Student accounts within the tenant after staff attestation of verified guardian contact, acceptance, relationship confirmation, and consent; creates a Student profile if needed and grants the Student role. |

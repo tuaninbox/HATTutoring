@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -134,6 +135,13 @@ class TenantAccountSummary(BaseModel):
     is_active: bool
 
 
+class TenantAccountTablePage(BaseModel):
+    items: list[TenantAccountSummary]
+    total: int
+    offset: int
+    limit: int
+
+
 class UpdateManagedAccountRequest(BaseModel):
     username: str = Field(min_length=3, max_length=80)
 
@@ -178,6 +186,35 @@ class ProvisionStudentRequest(BaseModel):
             raise ValueError("Username must contain at least 3 characters")
         return normalized
 
+
+class ProvisionTenantAccountRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=80)
+    email: str | None = Field(default=None, max_length=254)
+    password: str = Field(min_length=12, max_length=128)
+    tenant_roles: list[Literal["teacher", "parent"]] = Field(min_length=1, max_length=2)
+
+    @field_validator("username")
+    @classmethod
+    def normalize_tenant_username(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("Username must contain at least 3 characters")
+        return normalized
+
+    @field_validator("email")
+    @classmethod
+    def normalize_tenant_email(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return validate_email_address(value)
+
+    @field_validator("tenant_roles")
+    @classmethod
+    def unique_tenant_roles(cls, values: list[str]) -> list[str]:
+        if len(values) != len(set(values)):
+            raise ValueError("Duplicate roles are not allowed")
+        return values
+
     @field_validator("email")
     @classmethod
     def normalize_student_email(cls, value: str | None) -> str | None:
@@ -204,8 +241,29 @@ class CurrentUserResponse(BaseModel):
     user_id: UUID
     username: str
     email: str | None = None
+    timezone: str = "UTC"
     platform_roles: list[str]
     memberships: list[MembershipSummary]
+
+
+class OverviewResponse(BaseModel):
+    active_accounts_by_role: dict[str, int]
+    archived_accounts_by_role: dict[str, int]
+    organization_total: int
+
+
+class UpdateTimezoneRequest(BaseModel):
+    timezone: str = Field(min_length=1, max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str) -> str:
+        normalized = value.strip()
+        try:
+            ZoneInfo(normalized)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("Choose a valid IANA timezone") from exc
+        return normalized
 
 
 class UpdateEmailRequest(BaseModel):

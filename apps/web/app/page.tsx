@@ -1,21 +1,31 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = {
   user_id: string;
   username: string;
   email: string | null;
+  timezone: string;
   platform_roles: string[];
   memberships: Membership[];
 };
 type Tenant = { id: string; name: string; slug: string };
 type AdminAccount = { user_id: string; username: string; email: string | null; is_active: boolean; archived_at: string | null };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
-type Section = "overview" | "account" | "organizations" | "accounts" | "administration";
+type Section = "overview" | "accounts" | "administration" | "settings";
 type TenantAccount = { user_id: string; username: string; email: string | null; role_codes: string[]; is_active: boolean };
+type TenantAccountTable = { items: TenantAccount[]; total: number; offset: number; limit: number };
+type Overview = { active_accounts_by_role: Record<string, number>; archived_accounts_by_role: Record<string, number>; organization_total: number };
 type ApiError = { error?: { message?: string }; detail?: string };
+
+const TIMEZONES = [
+  "UTC", "Australia/Perth", "Australia/Adelaide", "Australia/Brisbane", "Australia/Melbourne",
+  "Australia/Sydney", "Pacific/Auckland", "Asia/Singapore", "Asia/Kuala_Lumpur", "Asia/Jakarta",
+  "Asia/Tokyo", "Europe/London", "Europe/Paris", "America/Los_Angeles", "America/New_York"
+];
 
 async function readError(response: Response): Promise<string> {
   try {
@@ -41,12 +51,19 @@ async function getCsrfToken(): Promise<string> {
 }
 
 export default function Home() {
+  const router = useRouter();
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [csrfToken, setCsrfToken] = useState("");
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [accounts, setAccounts] = useState<AdminAccount[]>([]);
   const [archives, setArchives] = useState<AdminArchive[]>([]);
   const [tenantAccounts, setTenantAccounts] = useState<TenantAccount[]>([]);
+  const [accountTable, setAccountTable] = useState<TenantAccountTable | null>(null);
+  const [accountSearch, setAccountSearch] = useState("");
+  const [accountRoleFilter, setAccountRoleFilter] = useState("");
+  const [accountStatusFilter, setAccountStatusFilter] = useState("all");
+  const [accountOffset, setAccountOffset] = useState(0);
+  const [overview, setOverview] = useState<Overview | null>(null);
   const [section, setSection] = useState<Section>("overview");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -73,6 +90,11 @@ export default function Home() {
   const [studentEmail, setStudentEmail] = useState("");
   const [studentPassword, setStudentPassword] = useState("");
   const [studentYearLevel, setStudentYearLevel] = useState("");
+  const [tenantNewUsername, setTenantNewUsername] = useState("");
+  const [tenantNewEmail, setTenantNewEmail] = useState("");
+  const [tenantNewPassword, setTenantNewPassword] = useState("");
+  const [tenantNewRoles, setTenantNewRoles] = useState<string[]>([]);
+  const [tenantCreateOpen, setTenantCreateOpen] = useState(false);
   const [editTenantId, setEditTenantId] = useState("");
   const [editTenantName, setEditTenantName] = useState("");
   const [editTenantSlug, setEditTenantSlug] = useState("");
@@ -83,6 +105,8 @@ export default function Home() {
   const [passwordCurrentPassword, setPasswordCurrentPassword] = useState("");
   const [newAccountPassword, setNewAccountPassword] = useState("");
   const [confirmAccountPassword, setConfirmAccountPassword] = useState("");
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [timezoneDraft, setTimezoneDraft] = useState("UTC");
 
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
   const canManageAccounts = isAdmin || Boolean(user?.memberships.some((membership) => membership.roles.includes("operator") || membership.roles.includes("teacher")));
@@ -103,6 +127,7 @@ export default function Home() {
         if (!active) return;
         setUser(current);
         setEmailDraft(current?.email ?? "");
+        setTimezoneDraft(current?.timezone ?? "UTC");
         const token = await getCsrfToken();
         if (active) setCsrfToken(token);
       } catch (cause) {
@@ -118,6 +143,7 @@ export default function Home() {
   useEffect(() => {
     if (!user) {
       setTenants([]);
+      setOverview(null);
       return;
     }
     let active = true;
@@ -159,6 +185,21 @@ export default function Home() {
   }, [isAdmin, user?.user_id]);
 
   useEffect(() => {
+    if (!user) return;
+    let active = true;
+    fetch("/api/v1/overview", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(await readError(response));
+        return await response.json() as Overview;
+      })
+      .then((summary) => { if (active) setOverview(summary); })
+      .catch((cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : "Could not load the overview.");
+      });
+    return () => { active = false; };
+  }, [user?.user_id]);
+
+  useEffect(() => {
     if (!canManageAccounts || section !== "accounts" || !membershipTenantId) {
       setTenantAccounts([]);
       return;
@@ -192,6 +233,28 @@ export default function Home() {
     setManagedUsername(account.username);
     setMembershipRoles(account.role_codes.filter((role) => availableTenantRoles.includes(role)));
   }, [tenantAccounts, managedUserId, membershipTenantId]);
+
+  useEffect(() => {
+    if (!canManageAccounts || section !== "accounts" || !membershipTenantId) {
+      setAccountTable(null);
+      return;
+    }
+    let active = true;
+    const params = new URLSearchParams({ offset: String(accountOffset), limit: "20" });
+    if (accountSearch.trim()) params.set("search", accountSearch.trim());
+    if (accountRoleFilter) params.set("role_code", accountRoleFilter);
+    params.set("account_status", accountStatusFilter);
+    fetch(`/api/v1/tenants/${membershipTenantId}/accounts/table?${params}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(await readError(response));
+        return await response.json() as TenantAccountTable;
+      })
+      .then((table) => { if (active) setAccountTable(table); })
+      .catch((cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : "Could not load the account table.");
+      });
+    return () => { active = false; };
+  }, [canManageAccounts, section, membershipTenantId, accountSearch, accountRoleFilter, accountStatusFilter, accountOffset, tenantAccounts]);
 
   async function reloadAdminData() {
     const [tenantResponse, accountResponse, archiveResponse] = await Promise.all([
@@ -242,6 +305,7 @@ export default function Home() {
       if (!current) throw new Error("Login completed, but the session could not be loaded.");
       setUser(current);
       setEmailDraft(current.email ?? "");
+      setTimezoneDraft(current.timezone ?? "UTC");
       setSection("overview");
       setCsrfToken(result.csrf_token);
       setPassword("");
@@ -262,10 +326,36 @@ export default function Home() {
         method: "POST",
         headers: { "X-CSRF-Token": freshToken }
       });
-      if (!response.ok) throw new Error(await readError(response));
-      window.location.assign("/login");
+      if (!response.ok && response.status !== 401) throw new Error(await readError(response));
+      setUser(null);
+      setCsrfToken("");
+      setUserMenuOpen(false);
+      router.replace("/login");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Sign out failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateTimezone(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/v1/auth/account/timezone", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ timezone: timezoneDraft })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const result = await response.json() as { timezone: string };
+      setTimezoneDraft(result.timezone);
+      setUser((current) => current ? { ...current, timezone: result.timezone } : current);
+      setNotice("Timezone updated.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Timezone update failed.");
     } finally {
       setBusy(false);
     }
@@ -428,6 +518,36 @@ export default function Home() {
       await reloadTenantAccounts();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Account update failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateTenantAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!membershipTenantId || !tenantNewRoles.length) {
+      setError("Choose an organization and at least one permitted role.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/v1/tenants/${membershipTenantId}/accounts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ username: tenantNewUsername, email: tenantNewEmail || null, password: tenantNewPassword, tenant_roles: tenantNewRoles })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const account = await response.json() as { username: string };
+      setTenantNewUsername("");
+      setTenantNewEmail("");
+      setTenantNewPassword("");
+      setTenantNewRoles([]);
+      setNotice(`Account “${account.username}” created.`);
+      await reloadTenantAccounts();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Account creation failed.");
     } finally {
       setBusy(false);
     }
@@ -618,7 +738,19 @@ export default function Home() {
     <main className="shell">
       <header className="topbar">
         <a className="brand" href="/" aria-label="AI Tutor home">AI Tutor</a>
-        {user && <button type="button" className="button button-quiet" onClick={handleLogout} disabled={busy}>Sign out</button>}
+        {user && (
+          <div className="user-menu-wrap">
+            <button type="button" className="user-menu-trigger" aria-haspopup="menu" aria-expanded={userMenuOpen} onClick={() => setUserMenuOpen((open) => !open)}>
+              {user.username}<span aria-hidden="true">⌄</span>
+            </button>
+            {userMenuOpen && (
+              <div className="user-menu" role="menu">
+                <button type="button" role="menuitem" onClick={() => { setSection("settings"); setUserMenuOpen(false); }}>Settings</button>
+                <button type="button" role="menuitem" onClick={() => void handleLogout()} disabled={busy}>{busy ? "Signing out…" : "Log out"}</button>
+              </div>
+            )}
+          </div>
+        )}
       </header>
 
       {loading ? (
@@ -629,31 +761,40 @@ export default function Home() {
             <div>
               <p className="eyebrow">Account</p>
               <h1>Welcome, {user.username}</h1>
-              <p className="muted">Choose a section to continue.</p>
+              <p className="muted">Your account summary and tools are organized below.</p>
             </div>
           </section>
           <nav className="section-nav" aria-label="Account sections">
             <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
-            <button type="button" className={section === "account" ? "active" : ""} aria-current={section === "account" ? "page" : undefined} onClick={() => setSection("account")}>My account</button>
-            <button type="button" className={section === "organizations" ? "active" : ""} aria-current={section === "organizations" ? "page" : undefined} onClick={() => setSection("organizations")}>Organizations</button>
-            {canManageAccounts && <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>}
-            {isAdmin && <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>}
+            <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>
+            <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>
           </nav>
 
           <section className="panel overview-panel" hidden={section !== "overview"}>
             <p className="eyebrow">Overview</p>
-            <h2>Your AI Tutor account</h2>
-            <p className="muted">Use My account to update your email or password. Organizations shows your tenant access.</p>
-            <div className="overview-cards">
-              <button type="button" className="overview-card" onClick={() => setSection("account")}><strong>My account</strong><span>Update email and password</span></button>
-              <button type="button" className="overview-card" onClick={() => setSection("organizations")}><strong>Organizations</strong><span>{user.memberships.length} tenant memberships</span></button>
-              {isAdmin && <button type="button" className="overview-card" onClick={() => setSection("administration")}><strong>Administration</strong><span>Manage tenants and accounts</span></button>}
-              {canManageAccounts && <button type="button" className="overview-card" onClick={() => setSection("accounts")}><strong>Accounts</strong><span>Manage permitted tenant accounts</span></button>}
-            </div>
+            <h2>Account and organization totals</h2>
+            {!overview ? <p className="muted">Loading totals…</p> : (
+              <>
+                <p className="overview-org-total"><strong>{overview.organization_total}</strong> organizations in your scope</p>
+                <div className="role-summary-grid">
+                  {["admin", "operator", "teacher", "parent", "student"].map((role) => (
+                    <article className="role-summary-card" key={role}>
+                      <h3>{role[0].toUpperCase() + role.slice(1)}</h3>
+                      <p><strong>{overview.active_accounts_by_role[role] ?? 0}</strong> active</p>
+                      <p><strong>{overview.archived_accounts_by_role[role] ?? 0}</strong> archived</p>
+                    </article>
+                  ))}
+                </div>
+              </>
+            )}
+            {user.memberships.length > 0 && <ul className="membership-list overview-memberships">{user.memberships.map((membership) => <li key={membership.tenant_id}><span className="membership-name">{membership.tenant_name}</span><span className="chips">{membership.roles.map((role) => <span className="chip" key={role}>{role}</span>)}</span></li>)}</ul>}
           </section>
 
-          <section className="panel account-settings" hidden={section !== "account"}>
-            <div className="section-heading"><div><p className="eyebrow">My account</p><h2>Email address</h2></div></div>
+          <section className="panel account-settings" hidden={section !== "settings"}>
+            <div className="section-heading"><div><p className="eyebrow">Settings</p><h2>Your account</h2></div></div>
+            <dl className="account-detail-list"><div><dt>Account ID</dt><dd>{user.user_id}</dd></div><div><dt>Name</dt><dd>{user.username}</dd></div><div><dt>Timezone</dt><dd>{user.timezone}</dd></div></dl>
+            <div className="settings-divider" />
+            <div className="section-heading"><div><p className="eyebrow">Account details</p><h2>Email address</h2></div></div>
             <p className="muted form-intro">Confirm your current password before changing your email.</p>
             <form className="form-grid admin-form" onSubmit={handleUpdateEmail}>
               <label>Email address
@@ -683,29 +824,25 @@ export default function Home() {
             </form>
 
             <div className="settings-divider" />
+            <div className="section-heading"><div><p className="eyebrow">Preferences</p><h2>Timezone</h2></div></div>
+            <p className="muted form-intro">Dates and times are shown in your selected timezone.</p>
+            <form className="form-grid admin-form" onSubmit={handleUpdateTimezone}>
+              <label>Timezone
+                <select value={timezoneDraft} onChange={(event) => setTimezoneDraft(event.target.value)}>
+                  {[...new Set([...TIMEZONES, timezoneDraft])].map((timezone) => <option value={timezone} key={timezone}>{timezone}</option>)}
+                </select>
+              </label>
+              <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Save timezone"}</button></div>
+            </form>
+
+            <div className="settings-divider" />
             <div className="danger-panel account-archive-row">
               <div><p className="eyebrow">Account controls</p><h2>Archive your account</h2><p className="muted">This signs you out and schedules your account for deletion after the retention period.</p></div>
               <button className="button button-danger" onClick={() => void archiveOwnAccount()} disabled={busy}>Archive my account</button>
             </div>
           </section>
 
-          <section className="panel" hidden={section !== "organizations"}>
-            <div className="section-heading">
-              <div><p className="eyebrow">Your access</p><h2>Organizations</h2></div>
-            </div>
-            {user.memberships.length ? (
-              <ul className="membership-list">
-                {user.memberships.map((membership) => (
-                  <li key={membership.tenant_id}>
-                    <span className="membership-name">{membership.tenant_name}</span>
-                    <span className="chips">
-                      {membership.roles.length ? membership.roles.map((role) => <span className="chip" key={role}>{role}</span>) : <span className="muted">No role assigned</span>}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="empty">Your account isn’t assigned to an organization yet.</p>}
-          </section>
+          {!isAdmin && section === "administration" && <section className="panel"><p className="eyebrow">Administration</p><h2>Organization administration</h2><p className="muted">No organization management actions are available for your role. Your authorized organizations are listed in Overview.</p></section>}
 
           {canManageAccounts && (
             <section className="panel" hidden={section !== "accounts"}>
@@ -714,25 +851,66 @@ export default function Home() {
                 {isAdmin ? "Choose any tenant to view and manage its accounts." : selectedTenantRoles.includes("operator") ? "You can manage accounts in your assigned organization." : "You can manage Parent and Student accounts in your assigned organization."}
               </p>
               <label className="standalone-label">Organization
-                <select value={membershipTenantId} onChange={(event) => { setMembershipTenantId(event.target.value); setManagedUserId(""); setMembershipRoles([]); }}>
+                <select value={membershipTenantId} onChange={(event) => { setMembershipTenantId(event.target.value); setManagedUserId(""); setMembershipRoles([]); setAccountOffset(0); }}>
                   <option value="">Choose organization</option>
                   {tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}
                 </select>
               </label>
-              {membershipTenantId && tenantAccounts.length === 0 ? (
-                <p className="empty">No accounts are visible to you in this organization.</p>
-              ) : membershipTenantId && (
+              {(isAdmin || selectedTenantRoles.includes("operator") || selectedTenantRoles.includes("teacher")) && (
+                <div className="account-create-action">
+                  <button type="button" className="button" onClick={() => isAdmin ? setSection("administration") : setTenantCreateOpen((open) => !open)}>{tenantCreateOpen && !isAdmin ? "Close new account" : "New account"}</button>
+                </div>
+              )}
+              {!isAdmin && tenantCreateOpen && membershipTenantId && (
+                <form className="form-grid admin-form account-create-form" onSubmit={handleCreateTenantAccount}>
+                  <label>Username<input required minLength={3} maxLength={80} value={tenantNewUsername} onChange={(event) => setTenantNewUsername(event.target.value)} /></label>
+                  <label>Email <span className="optional">optional</span><input type="email" maxLength={254} value={tenantNewEmail} onChange={(event) => setTenantNewEmail(event.target.value)} /></label>
+                  <label>Initial password<input required type="password" minLength={12} maxLength={128} value={tenantNewPassword} onChange={(event) => setTenantNewPassword(event.target.value)} /></label>
+                  <fieldset className="role-fieldset"><legend>Permitted roles</legend>
+                    {(selectedTenantRoles.includes("operator") ? ["teacher", "parent"] : ["parent"]).map((role) => <label className="check-label" key={role}><input type="checkbox" checked={tenantNewRoles.includes(role)} onChange={(event) => setTenantNewRoles((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}
+                  </fieldset>
+                  <div className="form-actions"><button type="submit" className="button" disabled={busy || !tenantNewRoles.length}>{busy ? "Working…" : "Create account"}</button></div>
+                </form>
+              )}
+              {membershipTenantId && (
+                <div className="account-filters">
+                  <label>Search accounts
+                    <input placeholder="ID, name, or email" value={accountSearch} onChange={(event) => { setAccountSearch(event.target.value); setAccountOffset(0); }} />
+                  </label>
+                  <label>Filter by role
+                    <select value={accountRoleFilter} onChange={(event) => { setAccountRoleFilter(event.target.value); setAccountOffset(0); }}>
+                      <option value="">All visible roles</option>
+                      {[...new Set(tenantAccounts.flatMap((account) => account.role_codes))].sort().map((role) => <option key={role} value={role}>{role[0].toUpperCase() + role.slice(1)}</option>)}
+                    </select>
+                  </label>
+                  <label>Filter by status
+                    <select value={accountStatusFilter} onChange={(event) => { setAccountStatusFilter(event.target.value); setAccountOffset(0); }}>
+                      <option value="all">Active and archived</option><option value="active">Active</option><option value="archived">Archived</option>
+                    </select>
+                  </label>
+                </div>
+              )}
+              {membershipTenantId && !accountTable ? <p className="empty">Loading accounts…</p> : accountTable?.total === 0 ? (
+                <p className="empty">No accounts match these filters.</p>
+              ) : membershipTenantId && accountTable && (
                 <>
-                  <ul className="admin-list tenant-account-list">
-                    {tenantAccounts.map((account) => (
-                      <li key={account.user_id}>
-                        <div>
-                          <strong>{account.username}</strong>
-                          <small>{account.role_codes.length ? account.role_codes.join(", ") : "No tenant role"}{account.email && isAdmin ? ` · ${account.email}` : ""}</small>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="table-scroll">
+                    <table className="data-table">
+                      <thead><tr><th>Account ID</th><th>Name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Status</th><th>Action</th></tr></thead>
+                      <tbody>{accountTable.items.map((account) => (
+                        <tr key={account.user_id}>
+                          <td className="id-cell">{account.user_id}</td>
+                          <td>{account.username}</td>
+                          <td>{account.email ?? "—"}</td>
+                          <td>{account.role_codes.length ? account.role_codes.join(", ") : "No tenant role"}</td>
+                          <td>{tenants.find((tenant) => tenant.id === membershipTenantId)?.name ?? "—"}</td>
+                          <td>{account.is_active ? "Active" : "Archived"}</td>
+                          <td><button type="button" className="button button-quiet button-small" disabled={!account.is_active || (account.user_id === user.user_id && !selectedTenantRoles.includes("operator") && !isAdmin)} onClick={() => { setManagedUserId(account.user_id); setManagedUsername(account.username); }}>Edit</button></td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                  <div className="pagination-bar"><span>{accountTable.total} accounts</span><div><button type="button" className="button button-quiet button-small" disabled={accountOffset === 0} onClick={() => setAccountOffset((offset) => Math.max(0, offset - 20))}>Previous</button><span>Page {Math.floor(accountOffset / 20) + 1} of {Math.max(1, Math.ceil(accountTable.total / 20))}</span><button type="button" className="button button-quiet button-small" disabled={accountOffset + 20 >= accountTable.total} onClick={() => setAccountOffset((offset) => offset + 20)}>Next</button></div></div>
                   <label className="standalone-label">Account to edit
                     <select value={managedUserId} onChange={(event) => setManagedUserId(event.target.value)}>
                       <option value="">Choose account</option>
@@ -825,12 +1003,31 @@ export default function Home() {
             </section>
           )}
 
+          {!canManageAccounts && section === "accounts" && (
+            <section className="panel">
+              <div className="section-heading"><div><p className="eyebrow">Accounts</p><h2>Your account</h2></div></div>
+              <div className="table-scroll"><table className="data-table"><thead><tr><th>Account ID</th><th>Name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Action</th></tr></thead><tbody><tr>
+                <td className="id-cell">{user.user_id}</td><td>{user.username}</td><td>{user.email ?? "—"}</td><td>{[...user.platform_roles, ...user.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role"}</td><td>{user.memberships.map((membership) => membership.tenant_name).join(", ") || "—"}</td><td><button type="button" className="button button-quiet button-small" onClick={() => setSection("settings")}>Edit</button></td>
+              </tr></tbody></table></div>
+            </section>
+          )}
+
           {isAdmin && section === "administration" && (
             <>
               <section className="panel">
-                <div className="section-heading"><div><p className="eyebrow">Administration</p><h2>Create a tenant</h2></div></div>
+                <div className="section-heading"><div><p className="eyebrow">Administration</p><h2>Organizations</h2></div><button className="button" type="button" onClick={() => document.getElementById("new-organization-form")?.scrollIntoView({ behavior: "smooth", block: "center" })}>Add organization</button></div>
+                <p className="muted form-intro">Manage all organizations in this deployment.</p>
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead><tr><th>Organization ID</th><th>Name</th><th>Slug</th><th>Action</th></tr></thead>
+                    <tbody>{tenants.map((tenant) => (
+                      <tr key={tenant.id}><td className="id-cell">{tenant.id}</td><td>{tenant.name}</td><td>{tenant.slug}</td><td><button type="button" className="button button-quiet button-small" onClick={() => { setEditTenantId(tenant.id); setEditTenantName(tenant.name); setEditTenantSlug(tenant.slug); }}>Edit</button></td></tr>
+                    ))}</tbody>
+                  </table>
+                </div>
                 {tenants.length === 0 && <p className="empty">No tenants exist yet. Create one before assigning accounts.</p>}
-                <form className="form-grid admin-form" onSubmit={handleCreateTenant}>
+                <form id="new-organization-form" className="form-grid admin-form" onSubmit={handleCreateTenant}>
+                  <h3 className="subheading form-actions">Add new organization</h3>
                   <label>Tenant name
                     <input required maxLength={160} value={tenantName} onChange={(event) => {
                       const value = event.target.value;
@@ -934,7 +1131,7 @@ export default function Home() {
                 <div className="section-heading"><div><p className="eyebrow">Recovery</p><h2>Archived accounts</h2></div></div>
                 {archives.length ? <ul className="admin-list">{archives.map((archive) => (
                   <li key={archive.archive_id}>
-                    <div><strong>{archive.username ?? "Unavailable account"}</strong><small>Can restore until {new Date(archive.purge_after).toLocaleDateString()}</small></div>
+                    <div><strong>{archive.username ?? "Unavailable account"}</strong><small>Can restore until {new Date(archive.purge_after).toLocaleDateString(undefined, { timeZone: user.timezone })}</small></div>
                     <button className="button button-small" onClick={() => void restoreArchive(archive)} disabled={busy || !archive.user_id}>Restore</button>
                   </li>
                 ))}</ul> : <p className="empty">There are no restorable accounts.</p>}
