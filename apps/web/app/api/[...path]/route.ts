@@ -60,14 +60,24 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
 
   const target = new URL(`/api/${path.map(encodeURIComponent).join("/")}`, API_INTERNAL_URL);
   target.search = new URL(request.url).search;
-  const upstream = await fetch(target, {
-    method: request.method,
-    headers: requestHeaders,
-    body,
-    cache: "no-store",
-    redirect: "manual",
-    signal: AbortSignal.timeout(20_000)
-  });
+  const isLogout = request.method === "POST" && path.join("/") === "v1/auth/logout";
+  let upstream: Response;
+  try {
+    upstream = await fetch(target, {
+      method: request.method,
+      headers: requestHeaders,
+      body,
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(20_000)
+    });
+  } catch {
+    if (!isLogout) throw new Error("API request failed");
+    const response = NextResponse.json({ error: "Logout request failed" }, { status: 503 });
+    response.headers.append("set-cookie", "__Host-session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax");
+    response.headers.append("set-cookie", "session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax");
+    return response;
+  }
 
   const responseHeaders = new Headers({ "Cache-Control": "no-store" });
   for (const name of ["content-type", "x-request-id", "location"]) {
@@ -77,11 +87,7 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
   for (const value of upstream.headers.getSetCookie()) {
     responseHeaders.append("set-cookie", value);
   }
-  if (
-    request.method === "POST" &&
-    path.join("/") === "v1/auth/logout" &&
-    (upstream.status === 204 || upstream.status === 401)
-  ) {
+  if (isLogout) {
     responseHeaders.append(
       "set-cookie",
       "__Host-session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax"

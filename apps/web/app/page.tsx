@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = {
@@ -51,7 +50,6 @@ async function getCsrfToken(): Promise<string> {
 }
 
 export default function Home() {
-  const router = useRouter();
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [csrfToken, setCsrfToken] = useState("");
   const [tenants, setTenants] = useState<Tenant[]>([]);
@@ -321,7 +319,12 @@ export default function Home() {
     setBusy(true);
     setError("");
     try {
-      const freshToken = await getCsrfToken();
+      let freshToken = "";
+      try {
+        freshToken = await getCsrfToken();
+      } catch {
+        // Still send logout so the proxy can expire the browser session cookie.
+      }
       const response = await fetch("/api/v1/auth/logout", {
         method: "POST",
         headers: { "X-CSRF-Token": freshToken }
@@ -330,11 +333,15 @@ export default function Home() {
       setUser(null);
       setCsrfToken("");
       setUserMenuOpen(false);
-      router.replace("/login");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Sign out failed.");
+    } catch {
+      // The proxy clears the browser session cookie even when the API is unavailable.
+      // Finish the sign-out flow locally so the user does not need to click twice.
+      setUser(null);
+      setCsrfToken("");
+      setUserMenuOpen(false);
     } finally {
       setBusy(false);
+      window.location.assign("/login");
     }
   }
 
