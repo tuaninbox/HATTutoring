@@ -139,12 +139,13 @@ Use tenant-scoped permissions together with relationship-based authorization. Us
 
 Access boundaries:
 
-- Admins may manage tenant organizations, accounts, and role assignments across tenants, including initiating password resets. They must not have routine access to students' learning records. Any exceptional support access must be authorized, limited, and audited.
-- Operators may create, update, deactivate, and initiate password resets for accounts only within their assigned tenant(s). They cannot grant platform-wide roles, access other tenants, or access learning records solely by virtue of the Operator role.
-- Teachers may create Parent and Student accounts and initiate password resets for those accounts within their tenant. They may access educational progress and submitted answers only for students or classes assigned to them, and must not access private family information or unrelated account details.
+- Admins may manage tenant organizations, accounts, and tenant role assignments across tenants, including initiating password resets. They can edit organization names/slugs and account usernames. Email and password changes remain owner-only and require current-password verification. They must not have routine access to students' learning records. Any exceptional support access must be authorized, limited, and audited.
+- Operators may create, update, deactivate, and initiate password resets for accounts only within their assigned tenant(s). They may edit account usernames and permitted tenant roles in those organizations. They cannot grant platform-wide roles, access other tenants, or access learning records solely by virtue of the Operator role.
+- Teachers may create Parent and Student accounts, edit their usernames and permitted tenant roles, and initiate password resets for those accounts within their tenant. Account lists must include only Parent and Student accounts; teachers cannot view or edit other accounts. They may access educational progress and submitted answers only for students or classes assigned to them, and must not access private family information or unrelated account details.
 - Parents may access educational information only for their own linked child or children.
 - Parents may create or access a student account only for their own verified, linked child or children.
 - Students may practice questions and access only their own results and records.
+- Parents and Students may edit only their own account. Email and password changes require current-password verification; they cannot list or manage other accounts or tenant roles.
 
 Every tenant-owned record must be scoped to one tenant. FastAPI must verify the user's active tenant membership and resource relationship on every request; never trust a tenant ID, role, or user ID supplied by the client as authorization. Enforce these boundaries in server-side data access; do not rely on client-side hiding or filtering. Audit tenant creation, account lifecycle changes, role changes, password-reset initiation, and exceptional support access.
 
@@ -156,7 +157,7 @@ Permission identifiers and scope:
 - Parent: `create_linked_student_account` and `view_result_tenant` further restricted to verified linked children.
 - Student: `do_test_tenant` and `view_result_tenant` further restricted to their own records.
 
-Role grants must enforce allowed role targets: tenant Operators cannot grant Admin/Operator roles; Teachers can create/reset only Parent/Student accounts; Parents can create only verified linked-child accounts.
+Role grants must enforce allowed role targets: tenant Operators cannot grant Admin/Operator roles; Teachers can create, view, edit, or reset only Parent/Student accounts; Parents can create only verified linked-child accounts. Client-side menu visibility is not an authorization boundary; every list, edit, and role mutation is checked and audited by FastAPI.
 
 Operator permissions are for account administration only; they do not grant read or write access to learning content or results. Platform Admin permissions apply across tenants to tenant/account administration, not routine educational-record access.
 

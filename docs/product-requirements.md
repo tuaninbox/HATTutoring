@@ -21,6 +21,8 @@ The application must support multiple tenant organizations within a deployment. 
 Capabilities:
 
 - Manage tenant organizations and accounts across all tenants, including account creation, deactivation, role assignment, and password-reset initiation.
+- Edit organization names and slugs and manage account usernames and tenant role assignments across tenants.
+- Users manage their own email address and password; both changes require current-password verification. Admin account editing does not bypass this owner verification for email or password changes.
 - Support account administration without routine access to students' learning records.
 
 Any exceptional access to learning records for support must be authorized, limited to what is needed, and audited.
@@ -30,6 +32,7 @@ Any exceptional access to learning records for support must be authorized, limit
 Capabilities within assigned tenant(s) only:
 
 - Create, update, and deactivate user accounts.
+- View and edit accounts only within assigned tenant(s), including account usernames and tenant role assignments allowed by policy.
 - Manage tenant-scoped roles and initiate password resets.
 - Cannot manage accounts or roles in other tenants or assign platform-wide Admin/Operator roles.
 
@@ -38,6 +41,8 @@ Capabilities within assigned tenant(s) only:
 Capabilities:
 
 - Log in
+- View and edit only Parent and Student accounts in the teacher's tenant; do not list or expose other accounts.
+- Change a Parent or Student tenant role only when the tenant's student-profile and verified-consent constraints pass.
 - Create Parent and Student accounts within their tenant.
 - Initiate password resets for Parent and Student accounts within their tenant.
 - Create practice sets
@@ -52,11 +57,17 @@ Capabilities:
 Capabilities:
 
 - Log in
+- View and edit their own account only. Changing email or password requires their current password.
 - Create or access accounts only for their own verified, linked child or children.
 - View the progress, strengths, weaknesses, and explanations of their own linked child or children only.
 - Not view other students' or families' information.
 
 ### Student
+
+Capabilities:
+
+- Log in
+- View and edit their own account only. Changing email or password requires their current password.
 
 Capabilities:
 

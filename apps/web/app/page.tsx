@@ -13,7 +13,8 @@ type CurrentUser = {
 type Tenant = { id: string; name: string; slug: string };
 type AdminAccount = { user_id: string; username: string; email: string | null; is_active: boolean; archived_at: string | null };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
-type Section = "overview" | "account" | "organizations" | "administration";
+type Section = "overview" | "account" | "organizations" | "accounts" | "administration";
+type TenantAccount = { user_id: string; username: string; email: string | null; role_codes: string[]; is_active: boolean };
 type ApiError = { error?: { message?: string }; detail?: string };
 
 async function readError(response: Response): Promise<string> {
@@ -45,6 +46,7 @@ export default function Home() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [accounts, setAccounts] = useState<AdminAccount[]>([]);
   const [archives, setArchives] = useState<AdminArchive[]>([]);
+  const [tenantAccounts, setTenantAccounts] = useState<TenantAccount[]>([]);
   const [section, setSection] = useState<Section>("overview");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -59,9 +61,15 @@ export default function Home() {
   const [tenantRoles, setTenantRoles] = useState<string[]>([]);
   const [tenantName, setTenantName] = useState("");
   const [tenantSlug, setTenantSlug] = useState("");
-  const [membershipUserId, setMembershipUserId] = useState("");
   const [membershipTenantId, setMembershipTenantId] = useState("");
   const [membershipRoles, setMembershipRoles] = useState<string[]>([]);
+  const [managedUserId, setManagedUserId] = useState("");
+  const [managedUsername, setManagedUsername] = useState("");
+  const [editTenantId, setEditTenantId] = useState("");
+  const [editTenantName, setEditTenantName] = useState("");
+  const [editTenantSlug, setEditTenantSlug] = useState("");
+  const [adminEditUserId, setAdminEditUserId] = useState("");
+  const [adminEditUsername, setAdminEditUsername] = useState("");
   const [emailDraft, setEmailDraft] = useState("");
   const [emailCurrentPassword, setEmailCurrentPassword] = useState("");
   const [passwordCurrentPassword, setPasswordCurrentPassword] = useState("");
@@ -69,6 +77,15 @@ export default function Home() {
   const [confirmAccountPassword, setConfirmAccountPassword] = useState("");
 
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
+  const canManageAccounts = isAdmin || Boolean(user?.memberships.some((membership) => membership.roles.includes("operator") || membership.roles.includes("teacher")));
+  const selectedTenantRoles = user?.memberships.find((membership) => membership.tenant_id === membershipTenantId)?.roles ?? [];
+  const availableTenantRoles = isAdmin
+    ? ["operator", "teacher", "parent", "student"]
+    : selectedTenantRoles.includes("operator")
+      ? ["teacher", "parent", "student"]
+      : selectedTenantRoles.includes("teacher")
+        ? ["parent", "student"]
+        : [];
 
   useEffect(() => {
     let active = true;
@@ -91,37 +108,82 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (!isAdmin) {
+    if (!user) {
       setTenants([]);
       return;
     }
     let active = true;
-    async function loadAdminData() {
+    async function loadTenantsAndAdminData() {
       try {
-        const [tenantResponse, accountResponse, archiveResponse] = await Promise.all([
-          fetch("/api/v1/tenants", { cache: "no-store" }),
-          fetch("/api/v1/admin/accounts", { cache: "no-store" }),
-          fetch("/api/v1/admin/archives", { cache: "no-store" })
-        ]);
-        for (const response of [tenantResponse, accountResponse, archiveResponse]) {
-          if (!response.ok) throw new Error(await readError(response));
+        const tenantResponse = await fetch("/api/v1/tenants", { cache: "no-store" });
+        if (!tenantResponse.ok) throw new Error(await readError(tenantResponse));
+        const tenantItems = await tenantResponse.json() as Tenant[];
+        let accountItems: AdminAccount[] = [];
+        let archiveItems: AdminArchive[] = [];
+        if (isAdmin) {
+          const [accountResponse, archiveResponse] = await Promise.all([
+            fetch("/api/v1/admin/accounts", { cache: "no-store" }),
+            fetch("/api/v1/admin/archives", { cache: "no-store" })
+          ]);
+          for (const response of [accountResponse, archiveResponse]) {
+            if (!response.ok) throw new Error(await readError(response));
+          }
+          [accountItems, archiveItems] = await Promise.all([
+            accountResponse.json() as Promise<AdminAccount[]>,
+            archiveResponse.json() as Promise<AdminArchive[]>
+          ]);
         }
-        const [tenantItems, accountItems, archiveItems] = await Promise.all([
-          tenantResponse.json() as Promise<Tenant[]>,
-          accountResponse.json() as Promise<AdminAccount[]>,
-          archiveResponse.json() as Promise<AdminArchive[]>
-        ]);
         if (!active) return;
         setTenants(tenantItems);
-        setAccounts(accountItems);
-        setArchives(archiveItems);
+        if (isAdmin) {
+          setAccounts(accountItems);
+          setArchives(archiveItems);
+        }
+        if (!tenantItems.some((tenant) => tenant.id === membershipTenantId)) {
+          setMembershipTenantId(tenantItems[0]?.id ?? "");
+        }
       } catch (cause) {
         if (active) setError(cause instanceof Error ? cause.message : "Could not load administration data.");
       }
     }
-    void loadAdminData();
+    void loadTenantsAndAdminData();
     return () => { active = false; };
-  }, [isAdmin]);
+  }, [isAdmin, user?.user_id]);
+
+  useEffect(() => {
+    if (!canManageAccounts || section !== "accounts" || !membershipTenantId) {
+      setTenantAccounts([]);
+      return;
+    }
+    let active = true;
+    fetch(`/api/v1/tenants/${membershipTenantId}/accounts`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(await readError(response));
+        return await response.json() as TenantAccount[];
+      })
+      .then((items) => {
+        if (!active) return;
+        setTenantAccounts(items);
+        if (!items.some((account) => account.user_id === managedUserId)) {
+          setManagedUserId(items[0]?.user_id ?? "");
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : "Could not load tenant accounts.");
+      });
+    return () => { active = false; };
+  }, [canManageAccounts, section, membershipTenantId, managedUserId]);
+
+  useEffect(() => {
+    const account = tenantAccounts.find((item) => item.user_id === managedUserId);
+    if (!account) {
+      setManagedUsername("");
+      setMembershipRoles([]);
+      return;
+    }
+    setManagedUsername(account.username);
+    setMembershipRoles(account.role_codes.filter((role) => availableTenantRoles.includes(role)));
+  }, [tenantAccounts, managedUserId, membershipTenantId]);
 
   async function reloadAdminData() {
     const [tenantResponse, accountResponse, archiveResponse] = await Promise.all([
@@ -140,6 +202,18 @@ export default function Home() {
     setTenants(tenantItems);
     setAccounts(accountItems);
     setArchives(archiveItems);
+    if (membershipTenantId) await reloadTenantAccounts(membershipTenantId);
+  }
+
+  async function reloadTenantAccounts(tenantIdToLoad = membershipTenantId) {
+    if (!tenantIdToLoad) return;
+    const response = await fetch(`/api/v1/tenants/${tenantIdToLoad}/accounts`, { cache: "no-store" });
+    if (!response.ok) throw new Error(await readError(response));
+    const items = await response.json() as TenantAccount[];
+    setTenantAccounts(items);
+    if (!items.some((account) => account.user_id === managedUserId)) {
+      setManagedUserId(items[0]?.user_id ?? "");
+    }
   }
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
@@ -287,6 +361,9 @@ export default function Home() {
       setTenantName("");
       setTenantSlug("");
       setTenantId(tenant.id);
+      setEditTenantId(tenant.id);
+      setEditTenantName(tenant.name);
+      setEditTenantSlug(tenant.slug);
       setMembershipTenantId(tenant.id);
       setNotice(`Tenant “${tenant.name}” created.`);
       await reloadAdminData();
@@ -297,9 +374,85 @@ export default function Home() {
     }
   }
 
+  async function handleUpdateTenant(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editTenantId) {
+      setError("Choose an organization to edit.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/v1/tenants/${editTenantId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ name: editTenantName, slug: editTenantSlug })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const updated = await response.json() as Tenant;
+      setNotice(`Organization “${updated.name}” updated.`);
+      await reloadAdminData();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Organization update failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleManagedAccountUpdate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!membershipTenantId || !managedUserId) {
+      setError("Choose an organization and account.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/v1/tenants/${membershipTenantId}/accounts/${managedUserId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ username: managedUsername })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setNotice("Account username updated.");
+      await reloadTenantAccounts();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Account update failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleGlobalAccountUpdate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!adminEditUserId) {
+      setError("Choose an account to edit.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/v1/admin/accounts/${adminEditUserId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ username: adminEditUsername })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setNotice("Account username updated.");
+      await reloadAdminData();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Account update failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleMembershipUpdate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!membershipTenantId || !membershipUserId || !membershipRoles.length) {
+    if (!membershipTenantId || !managedUserId || !membershipRoles.length) {
       setError("Choose an account, tenant, and at least one role.");
       return;
     }
@@ -310,11 +463,11 @@ export default function Home() {
       const response = await fetch(`/api/v1/tenants/${membershipTenantId}/memberships`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ user_id: membershipUserId, role_codes: membershipRoles })
+        body: JSON.stringify({ user_id: managedUserId, role_codes: membershipRoles })
       });
       if (!response.ok) throw new Error(await readError(response));
       setNotice("Tenant access updated.");
-      await reloadAdminData();
+      await reloadTenantAccounts();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Tenant access update failed.");
     } finally {
@@ -405,6 +558,7 @@ export default function Home() {
             <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
             <button type="button" className={section === "account" ? "active" : ""} aria-current={section === "account" ? "page" : undefined} onClick={() => setSection("account")}>My account</button>
             <button type="button" className={section === "organizations" ? "active" : ""} aria-current={section === "organizations" ? "page" : undefined} onClick={() => setSection("organizations")}>Organizations</button>
+            {canManageAccounts && <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>}
             {isAdmin && <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>}
           </nav>
 
@@ -416,6 +570,7 @@ export default function Home() {
               <button type="button" className="overview-card" onClick={() => setSection("account")}><strong>My account</strong><span>Update email and password</span></button>
               <button type="button" className="overview-card" onClick={() => setSection("organizations")}><strong>Organizations</strong><span>{user.memberships.length} tenant memberships</span></button>
               {isAdmin && <button type="button" className="overview-card" onClick={() => setSection("administration")}><strong>Administration</strong><span>Manage tenants and accounts</span></button>}
+              {canManageAccounts && <button type="button" className="overview-card" onClick={() => setSection("accounts")}><strong>Accounts</strong><span>Manage permitted tenant accounts</span></button>}
             </div>
           </section>
 
@@ -474,6 +629,65 @@ export default function Home() {
             ) : <p className="empty">Your account isn’t assigned to an organization yet.</p>}
           </section>
 
+          {canManageAccounts && (
+            <section className="panel" hidden={section !== "accounts"}>
+              <div className="section-heading"><div><p className="eyebrow">Scoped account management</p><h2>Accounts</h2></div></div>
+              <p className="muted form-intro">
+                {isAdmin ? "Choose any tenant to view and manage its accounts." : selectedTenantRoles.includes("operator") ? "You can manage accounts in your assigned organization." : "You can manage Parent and Student accounts in your assigned organization."}
+              </p>
+              <label className="standalone-label">Organization
+                <select value={membershipTenantId} onChange={(event) => { setMembershipTenantId(event.target.value); setManagedUserId(""); setMembershipRoles([]); }}>
+                  <option value="">Choose organization</option>
+                  {tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}
+                </select>
+              </label>
+              {membershipTenantId && tenantAccounts.length === 0 ? (
+                <p className="empty">No accounts are visible to you in this organization.</p>
+              ) : membershipTenantId && (
+                <>
+                  <ul className="admin-list tenant-account-list">
+                    {tenantAccounts.map((account) => (
+                      <li key={account.user_id}>
+                        <div>
+                          <strong>{account.username}</strong>
+                          <small>{account.role_codes.length ? account.role_codes.join(", ") : "No tenant role"}{account.email && isAdmin ? ` · ${account.email}` : ""}</small>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <label className="standalone-label">Account to edit
+                    <select value={managedUserId} onChange={(event) => setManagedUserId(event.target.value)}>
+                      <option value="">Choose account</option>
+                      {tenantAccounts.filter((account) => account.user_id !== user.user_id).map((account) => <option key={account.user_id} value={account.user_id}>{account.username}</option>)}
+                    </select>
+                  </label>
+                  <form className="form-grid admin-form" onSubmit={handleManagedAccountUpdate}>
+                    <label>Username
+                      <input minLength={3} maxLength={80} required disabled={!managedUserId} value={managedUsername} onChange={(event) => setManagedUsername(event.target.value)} />
+                    </label>
+                    <div className="form-actions"><button className="button" type="submit" disabled={busy || !managedUserId}>{busy ? "Working…" : "Save account"}</button></div>
+                  </form>
+                  <div className="settings-divider" />
+                  <h3 className="subheading">Tenant roles</h3>
+                  <p className="muted form-intro">Email and password changes remain available to the account holder under My account.</p>
+                  <form className="form-grid admin-form" onSubmit={handleMembershipUpdate}>
+                    <fieldset className="role-fieldset">
+                      <legend>Allowed roles</legend>
+                      {availableTenantRoles.map((role) => (
+                        <label className="check-label" key={role}>
+                          <input type="checkbox" disabled={!managedUserId || managedUserId === user.user_id} checked={membershipRoles.includes(role)} onChange={(event) => setMembershipRoles((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} />
+                          <span>{role[0].toUpperCase() + role.slice(1)}</span>
+                        </label>
+                      ))}
+                    </fieldset>
+                    <div className="form-actions"><button className="button" type="submit" disabled={busy || !managedUserId || managedUserId === user.user_id || !membershipRoles.length}>{busy ? "Working…" : "Save roles"}</button></div>
+                  </form>
+                  {!isAdmin && !selectedTenantRoles.includes("operator") && <p className="scope-note">Teachers only see Parent and Student accounts. Role assignment still requires the tenant’s profile and consent checks.</p>}
+                </>
+              )}
+            </section>
+          )}
+
           {isAdmin && section === "administration" && (
             <>
               <section className="panel">
@@ -530,35 +744,47 @@ export default function Home() {
               </section>
 
               <section className="panel">
-                <div className="section-heading"><div><p className="eyebrow">Access management</p><h2>Update tenant roles</h2></div></div>
-                <form className="form-grid admin-form" onSubmit={handleMembershipUpdate}>
-                  <label>Account
-                    <select required value={membershipUserId} onChange={(event) => setMembershipUserId(event.target.value)}>
-                      <option value="">Choose account</option>
-                      {accounts.filter((account) => account.is_active).map((account) => <option key={account.user_id} value={account.user_id}>{account.username}</option>)}
-                    </select>
-                  </label>
-                  <label>Tenant
-                    <select required value={membershipTenantId} onChange={(event) => setMembershipTenantId(event.target.value)}>
-                      <option value="">Choose tenant</option>
+                <div className="section-heading"><div><p className="eyebrow">Organization settings</p><h2>Edit organization</h2></div></div>
+                <form className="form-grid admin-form" onSubmit={handleUpdateTenant}>
+                  <label>Organization
+                    <select required value={editTenantId} onChange={(event) => {
+                      const selected = tenants.find((tenant) => tenant.id === event.target.value);
+                      setEditTenantId(event.target.value);
+                      setEditTenantName(selected?.name ?? "");
+                      setEditTenantSlug(selected?.slug ?? "");
+                    }}>
+                      <option value="">Choose organization</option>
                       {tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}
                     </select>
                   </label>
-                  <fieldset className="role-fieldset">
-                    <legend>Roles</legend>
-                    {(["operator", "teacher"] as const).map((role) => (
-                      <label className="check-label" key={role}>
-                        <input type="checkbox" checked={membershipRoles.includes(role)} onChange={(event) => setMembershipRoles((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} />
-                        <span>{role[0].toUpperCase() + role.slice(1)}</span>
-                      </label>
-                    ))}
-                  </fieldset>
-                  <div className="form-actions"><button className="button" type="submit" disabled={busy || !accounts.length || !tenants.length}>{busy ? "Working…" : "Save tenant access"}</button></div>
+                  <label>Name
+                    <input required maxLength={160} disabled={!editTenantId} value={editTenantName} onChange={(event) => setEditTenantName(event.target.value)} />
+                  </label>
+                  <label>Slug
+                    <input required minLength={2} maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" disabled={!editTenantId} value={editTenantSlug} onChange={(event) => setEditTenantSlug(event.target.value)} />
+                  </label>
+                  <div className="form-actions"><button className="button" type="submit" disabled={busy || !editTenantId}>{busy ? "Working…" : "Save organization"}</button></div>
                 </form>
               </section>
 
               <section className="panel">
                 <div className="section-heading"><div><p className="eyebrow">Accounts</p><h2>Manage accounts</h2></div></div>
+                <form className="form-grid admin-form" onSubmit={handleGlobalAccountUpdate}>
+                  <label>Account
+                    <select required value={adminEditUserId} onChange={(event) => {
+                      const selected = accounts.find((account) => account.user_id === event.target.value);
+                      setAdminEditUserId(event.target.value);
+                      setAdminEditUsername(selected?.username ?? "");
+                    }}>
+                      <option value="">Choose account</option>
+                      {accounts.filter((account) => account.is_active).map((account) => <option key={account.user_id} value={account.user_id}>{account.username}</option>)}
+                    </select>
+                  </label>
+                  <label>Username
+                    <input required minLength={3} maxLength={80} disabled={!adminEditUserId} value={adminEditUsername} onChange={(event) => setAdminEditUsername(event.target.value)} />
+                  </label>
+                  <div className="form-actions"><button className="button" type="submit" disabled={busy || !adminEditUserId}>{busy ? "Working…" : "Save account"}</button></div>
+                </form>
                 {accounts.length ? <ul className="admin-list">{accounts.map((account) => (
                   <li key={account.user_id}>
                     <div><strong>{account.username}</strong><small>{account.email ? `${account.email} · ` : ""}{account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</small></div>

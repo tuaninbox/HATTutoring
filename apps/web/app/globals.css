@@ -57,6 +57,9 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .role-fieldset small { flex-basis: 100%; }
 .check-label { display: inline-flex !important; align-items: center; gap: 7px !important; margin: 0 !important; font-size: 13px !important; font-weight: 500 !important; }
 .check-label input { width: 16px; min-height: 16px; accent-color: var(--green); }
+.standalone-label { display: grid; gap: 8px; max-width: 440px; margin: 12px 0; color: #344842; font-size: 13px; font-weight: 600; }
+.subheading { margin: 0 0 8px; color: #263d35; font-size: 16px; }
+.scope-note { margin-top: 14px; color: #68776f; font-size: 12px; line-height: 1.5; }
 .admin-form { margin-top: 22px; }
 .admin-list { list-style: none; padding: 0; margin: 18px 0 0; }
 .admin-list li { display: flex; justify-content: space-between; align-items: center; gap: 14px; border-top: 1px solid var(--line); padding: 13px 0; }

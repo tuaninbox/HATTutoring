@@ -111,6 +111,39 @@ class TenantSummary(BaseModel):
     slug: str
 
 
+class UpdateTenantRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    slug: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+    @field_validator("name")
+    @classmethod
+    def normalize_tenant_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Tenant name cannot be empty")
+        return normalized
+
+
+class TenantAccountSummary(BaseModel):
+    user_id: UUID
+    username: str
+    email: str | None
+    role_codes: list[str]
+    is_active: bool
+
+
+class UpdateManagedAccountRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=80)
+
+    @field_validator("username")
+    @classmethod
+    def normalize_managed_username(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("Username must contain at least 3 characters")
+        return normalized
+
+
 class MembershipSummary(BaseModel):
     tenant_id: UUID
     tenant_name: str

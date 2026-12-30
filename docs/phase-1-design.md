@@ -112,6 +112,7 @@ The BFF must not cache authenticated responses, strip required CSRF or `Set-Cook
 - Admin can manage tenant organizations and accounts across tenants but cannot read learning records through ordinary admin permissions. Exceptional support access requires approval by a designated tenant authority independent of the requesting Admin, a ticket and reason, read-only access scoped to named students for no more than one hour, audit of every access, and subsequent review; no standing or emergency bypass is allowed.
 - Operator account creation, management, and password-reset initiation work only in assigned tenants, cannot grant platform Admin/Operator roles, and do not grant learning-record access.
 - Teacher can create Parent/Student accounts and initiate their password resets only within the teacher's tenant; learning results remain limited to assigned students/classes.
+- Admin can edit organization names/slugs and accounts across tenants. Operators can edit accounts and permitted tenant roles only in assigned tenants. Teachers can list and edit only Parent/Student accounts in their tenant; they cannot see or edit other accounts. Parents and Students can edit only their own account. Email and password changes require current-password verification and are never overridden by staff account administration.
 - Parent cannot read an unlinked child's data or create/access an account for a child whose guardian link is not verified.
 - Student cannot access another student's profile, tests, answers, or results.
 - OIDC identity resolution uses `(provider, subject)`; changing or matching an email address alone never links accounts.
@@ -218,6 +219,11 @@ Base path: `/api/v1`. JSON request/response bodies use snake_case. IDs are opaqu
 | `GET /auth/csrf` | Public pre-auth bootstrap or authenticated bootstrap | Without a session, creates a short-lived one-use pre-auth challenge and returns token plus `Set-Cookie: __Host-preauth`; with a session, returns/rotates a session-bound CSRF token. |
 | `GET /tenants` | Authenticated; Admin may list all, other users only their memberships | Returns tenants the caller is allowed to select. |
 | `POST /tenants` | Admin | Creates a tenant and initial Operator membership; records an audit event. |
+| `PATCH /tenants/{tenant_id}` | Admin | Edits organization name and slug; records an audit event. |
+| `GET /tenants/{tenant_id}/accounts` | Admin; assigned Operator; Teacher in tenant | Returns only accounts allowed by role. Teachers receive only Parent/Student accounts and no email address. |
+| `PATCH /tenants/{tenant_id}/accounts/{user_id}` | Admin; assigned Operator; Teacher for Parent/Student in tenant | Edits the account username within the caller's scope; audits the change. |
+| `PATCH /admin/accounts/{user_id}` | Admin | Edits a global account username, including accounts without tenant membership; audits the change. |
+| `POST /tenants/{tenant_id}/memberships` | Admin; assigned Operator; Teacher for eligible Parent/Student targets | Assigns allowed tenant roles. Platform Admin/Operator role grants and profile/consent constraints are enforced server-side. |
 | `GET /tenants/{tenant_id}/users` | Admin; Operator within assigned tenant | Minimal account/role listing for account management; never returns learning records. |
 | `POST /tenants/{tenant_id}/users` | Admin, assigned Operator, or Teacher in that tenant | Creates an account. Operator may assign only permitted tenant roles; Teacher may create Parent/Student accounts only. Parent child-account creation uses a separate verified-link flow. |
 | `PATCH /tenants/{tenant_id}/users/{user_id}` | Admin or assigned Operator | Updates allowed account fields/status; every role grant and account action is audited. Teacher account actions are restricted to the dedicated create/reset operations. |

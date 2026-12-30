@@ -45,8 +45,11 @@ from app.schemas import (
     MembershipSummary,
     ProvisionAccountRequest,
     ProvisionedAccount,
+    TenantAccountSummary,
     TenantSummary,
     UpdateEmailRequest,
+    UpdateManagedAccountRequest,
+    UpdateTenantRequest,
 )
 from app.security import (
     as_utc,
@@ -493,6 +496,43 @@ def list_admin_accounts(
     ]
 
 
+@app.patch("/api/v1/admin/accounts/{user_id}", response_model=AdminAccountSummary)
+def update_admin_account(
+    user_id: UUID,
+    payload: UpdateManagedAccountRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> AdminAccountSummary:
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "manage_account_all")
+    target = db.get(User, user_id)
+    if target is None or not target.is_active or target.archived_at is not None:
+        raise HTTPException(status_code=404, detail="Active account not found")
+    target.username = payload.username.strip()
+    target.username_normalized = payload.username.strip().casefold()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Username already exists") from exc
+    add_audit_event(
+        db,
+        "account_updated",
+        "user",
+        actor_user_id=auth.user.id,
+        resource_id=target.id,
+    )
+    db.commit()
+    return AdminAccountSummary(
+        user_id=target.id,
+        username=target.username,
+        email=target.email,
+        is_active=target.is_active,
+        archived_at=target.archived_at,
+    )
+
+
 @app.get("/api/v1/tenants", response_model=list[TenantSummary])
 def list_tenants(
     auth: AuthContext = Depends(require_auth),
@@ -541,6 +581,166 @@ def create_tenant(
     return TenantSummary.model_validate(tenant)
 
 
+@app.patch("/api/v1/tenants/{tenant_id}", response_model=TenantSummary)
+def update_tenant(
+    tenant_id: str,
+    payload: UpdateTenantRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> TenantSummary:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "manage_tenant_all")
+    tenant = db.get(Tenant, tenant_uuid)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    tenant.name = payload.name.strip()
+    tenant.slug = payload.slug
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Tenant slug already exists") from exc
+    add_audit_event(
+        db,
+        "tenant_updated",
+        "tenant",
+        actor_user_id=auth.user.id,
+        tenant_id=tenant.id,
+        resource_id=tenant.id,
+    )
+    db.commit()
+    return TenantSummary.model_validate(tenant)
+
+
+@app.get(
+    "/api/v1/tenants/{tenant_id}/accounts",
+    response_model=list[TenantAccountSummary],
+)
+def list_tenant_accounts(
+    tenant_id: str,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> list[TenantAccountSummary]:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    tenant = db.get(Tenant, tenant_uuid)
+    if tenant is None or not tenant.is_active:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
+    is_operator = user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "manage_account_tenant"
+    )
+    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    is_teacher = "teacher" in actor_roles and user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "create_account_tenant"
+    )
+    if not (is_admin or is_operator or is_teacher):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "account_list_not_permitted")
+
+    rows = db.execute(
+        select(TenantMembership, User)
+        .join(User, User.id == TenantMembership.user_id)
+        .where(
+            TenantMembership.tenant_id == tenant_uuid,
+            TenantMembership.status == "active",
+            User.is_active.is_(True),
+            User.archived_at.is_(None),
+        )
+        .order_by(User.username_normalized)
+    ).all()
+    accounts: list[TenantAccountSummary] = []
+    for _, target in rows:
+        role_codes = get_tenant_role_codes(db, target.id, tenant_uuid)
+        if is_teacher and not (is_admin or is_operator) and (
+            target.id == auth.user.id
+            or not role_codes.intersection({"parent", "student"})
+            or role_codes.intersection({"operator", "teacher"})
+        ):
+            continue
+        accounts.append(
+            TenantAccountSummary(
+                user_id=target.id,
+                username=target.username,
+                email=None if is_teacher and not (is_admin or is_operator) else target.email,
+                role_codes=sorted(role_codes),
+                is_active=target.is_active,
+            )
+        )
+    return accounts
+
+
+@app.patch(
+    "/api/v1/tenants/{tenant_id}/accounts/{user_id}",
+    response_model=TenantAccountSummary,
+)
+def update_tenant_account(
+    tenant_id: str,
+    user_id: UUID,
+    payload: UpdateManagedAccountRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> TenantAccountSummary:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    tenant = db.get(Tenant, tenant_uuid)
+    if tenant is None or not tenant.is_active:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
+    is_operator = user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "manage_account_tenant"
+    )
+    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    is_teacher = "teacher" in actor_roles and user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "create_account_tenant"
+    )
+    if not (is_admin or is_operator or is_teacher):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "account_update_not_permitted")
+
+    membership = db.scalar(
+        select(TenantMembership).where(
+            TenantMembership.tenant_id == tenant_uuid,
+            TenantMembership.user_id == user_id,
+            TenantMembership.status == "active",
+        )
+    )
+    target = db.get(User, user_id)
+    if membership is None or target is None or not target.is_active or target.archived_at is not None:
+        raise HTTPException(status_code=404, detail="Tenant account not found")
+    target_roles = get_tenant_role_codes(db, target.id, tenant_uuid)
+    if is_teacher and not (is_admin or is_operator) and (
+        target.id == auth.user.id
+        or not target_roles.intersection({"parent", "student"})
+        or target_roles.intersection({"operator", "teacher"})
+    ):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "teacher_account_scope_denied")
+
+    target.username = payload.username.strip()
+    target.username_normalized = payload.username.strip().casefold()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Username already exists") from exc
+    add_audit_event(
+        db,
+        "tenant_account_updated",
+        "user",
+        actor_user_id=auth.user.id,
+        tenant_id=tenant_uuid,
+        resource_id=target.id,
+    )
+    db.commit()
+    return TenantAccountSummary(
+        user_id=target.id,
+        username=target.username,
+        email=target.email,
+        role_codes=sorted(target_roles),
+        is_active=target.is_active,
+    )
+
+
 @app.post(
     "/api/v1/tenants/{tenant_id}/memberships",
     status_code=201,
@@ -587,6 +787,7 @@ def grant_tenant_membership(
     )
 
     actor_role_codes = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    target_role_codes = get_tenant_role_codes(db, target_user.id, tenant_uuid)
     if not can_assign_globally:
         permitted_targets = (
             {"parent", "student"}
@@ -597,13 +798,20 @@ def grant_tenant_membership(
             deny_tenant_role_grant(
                 db, auth.user.id, tenant_uuid, "role_target_not_permitted"
             )
-        if membership is not None and "teacher" in actor_role_codes:
+        if membership is not None and "teacher" in actor_role_codes and (
+            not target_role_codes.intersection({"parent", "student"})
+            or target_role_codes.intersection({"operator", "teacher"})
+        ):
             deny_tenant_role_grant(
-                db, auth.user.id, tenant_uuid, "teacher_membership_already_exists"
+                db, auth.user.id, tenant_uuid, "teacher_account_scope_denied"
+            )
+        if "operator" in actor_role_codes and "operator" in target_role_codes:
+            deny_tenant_role_grant(
+                db, auth.user.id, tenant_uuid, "operator_role_target_restricted"
             )
         if membership is not None and not user_has_tenant_permission(
             db, auth.user.id, tenant_uuid, "manage_account_tenant"
-        ):
+        ) and "teacher" not in actor_role_codes:
             deny_tenant_role_grant(
                 db, auth.user.id, tenant_uuid, "membership_update_not_permitted"
             )
