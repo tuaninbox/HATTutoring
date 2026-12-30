@@ -65,6 +65,14 @@ export default function Home() {
   const [membershipRoles, setMembershipRoles] = useState<string[]>([]);
   const [managedUserId, setManagedUserId] = useState("");
   const [managedUsername, setManagedUsername] = useState("");
+  const [linkParentUserId, setLinkParentUserId] = useState("");
+  const [linkStudentUserId, setLinkStudentUserId] = useState("");
+  const [linkConsentVersion, setLinkConsentVersion] = useState("guardian-consent-v1");
+  const [guardianVerificationAttested, setGuardianVerificationAttested] = useState(false);
+  const [studentUsername, setStudentUsername] = useState("");
+  const [studentEmail, setStudentEmail] = useState("");
+  const [studentPassword, setStudentPassword] = useState("");
+  const [studentYearLevel, setStudentYearLevel] = useState("");
   const [editTenantId, setEditTenantId] = useState("");
   const [editTenantName, setEditTenantName] = useState("");
   const [editTenantSlug, setEditTenantSlug] = useState("");
@@ -475,6 +483,76 @@ export default function Home() {
     }
   }
 
+  async function handleGuardianLink(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!membershipTenantId || !linkParentUserId || !linkStudentUserId || !guardianVerificationAttested) {
+      setError("Choose both accounts and confirm the guardian verification and consent attestation.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/v1/tenants/${membershipTenantId}/guardian-links`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({
+          parent_user_id: linkParentUserId,
+          student_user_id: linkStudentUserId,
+          consent_version: linkConsentVersion,
+          guardian_verification_attested: guardianVerificationAttested
+        })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setGuardianVerificationAttested(false);
+      setNotice("Parent and student linked. Student access is now enabled.");
+      await reloadTenantAccounts();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not link the parent and student accounts.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleProvisionLinkedStudent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!membershipTenantId || !linkParentUserId || !guardianVerificationAttested) {
+      setError("Choose a Parent and confirm the guardian verification and consent attestation.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/v1/tenants/${membershipTenantId}/students`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({
+          username: studentUsername,
+          email: studentEmail || null,
+          password: studentPassword,
+          year_level: studentYearLevel ? Number(studentYearLevel) : null,
+          parent_user_id: linkParentUserId,
+          consent_version: linkConsentVersion,
+          guardian_verification_attested: guardianVerificationAttested
+        })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const created = await response.json() as { username: string };
+      setStudentUsername("");
+      setStudentEmail("");
+      setStudentPassword("");
+      setStudentYearLevel("");
+      setGuardianVerificationAttested(false);
+      setNotice(`Student account “${created.username}” created and linked.`);
+      await reloadTenantAccounts();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Student account creation failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function archiveAccount(account: AdminAccount) {
     if (!window.confirm(`Archive ${account.username}? Their active sessions will be revoked.`)) return;
     setBusy(true);
@@ -685,6 +763,65 @@ export default function Home() {
                   {!isAdmin && !selectedTenantRoles.includes("operator") && <p className="scope-note">Teachers only see Parent and Student accounts. Role assignment still requires the tenant’s profile and consent checks.</p>}
                 </>
               )}
+              {(isAdmin || selectedTenantRoles.includes("operator")) && membershipTenantId && (
+                <>
+                  <div className="settings-divider" />
+                  <h3 className="subheading">Create a linked Student account</h3>
+                  <p className="muted form-intro">Choose an existing Parent account. Creating the Student login, student profile, guardian link, and Student role happens together.</p>
+                  <form className="form-grid admin-form" onSubmit={handleProvisionLinkedStudent}>
+                    <label>Parent account
+                      <select required value={linkParentUserId} onChange={(event) => setLinkParentUserId(event.target.value)}>
+                        <option value="">Choose Parent</option>
+                        {tenantAccounts.filter((account) => account.role_codes.includes("parent")).map((account) => <option key={account.user_id} value={account.user_id}>{account.username}</option>)}
+                      </select>
+                    </label>
+                    <label>Student username
+                      <input required autoComplete="off" minLength={3} maxLength={80} value={studentUsername} onChange={(event) => setStudentUsername(event.target.value)} />
+                    </label>
+                    <label>Student email <span className="optional">optional</span>
+                      <input type="email" autoComplete="email" maxLength={254} value={studentEmail} onChange={(event) => setStudentEmail(event.target.value)} />
+                    </label>
+                    <label>Initial password
+                      <input required type="password" autoComplete="new-password" minLength={12} maxLength={128} value={studentPassword} onChange={(event) => setStudentPassword(event.target.value)} />
+                    </label>
+                    <label>Year level <span className="optional">optional</span>
+                      <input type="number" min={1} max={12} value={studentYearLevel} onChange={(event) => setStudentYearLevel(event.target.value)} />
+                    </label>
+                    <label>Consent version
+                      <input required maxLength={64} value={linkConsentVersion} onChange={(event) => setLinkConsentVersion(event.target.value)} />
+                    </label>
+                    <label className="check-label guardian-attestation">
+                      <input type="checkbox" checked={guardianVerificationAttested} onChange={(event) => setGuardianVerificationAttested(event.target.checked)} />
+                      <span>I verified the guardian contact, recorded the guardian’s acceptance and relationship confirmation, and recorded consent for this version.</span>
+                    </label>
+                    <div className="form-actions"><button className="button" type="submit" disabled={busy || !linkParentUserId || !guardianVerificationAttested}>{busy ? "Working…" : "Create and link Student"}</button></div>
+                  </form>
+                  <div className="settings-divider" />
+                  <h3 className="subheading">Link existing accounts</h3>
+                  <form className="form-grid admin-form" onSubmit={handleGuardianLink}>
+                    <label>Parent account
+                      <select required value={linkParentUserId} onChange={(event) => setLinkParentUserId(event.target.value)}>
+                        <option value="">Choose Parent</option>
+                        {tenantAccounts.filter((account) => account.role_codes.includes("parent")).map((account) => <option key={account.user_id} value={account.user_id}>{account.username}</option>)}
+                      </select>
+                    </label>
+                    <label>Student account
+                      <select required value={linkStudentUserId} onChange={(event) => setLinkStudentUserId(event.target.value)}>
+                        <option value="">Choose Student account</option>
+                        {tenantAccounts.filter((account) => account.user_id !== linkParentUserId && !account.role_codes.some((role) => ["operator", "teacher", "parent"].includes(role))).map((account) => <option key={account.user_id} value={account.user_id}>{account.username}{account.role_codes.includes("student") ? " · Student" : " · not yet a student"}</option>)}
+                      </select>
+                    </label>
+                    <label>Consent version
+                      <input required maxLength={64} value={linkConsentVersion} onChange={(event) => setLinkConsentVersion(event.target.value)} />
+                    </label>
+                    <label className="check-label guardian-attestation">
+                      <input type="checkbox" checked={guardianVerificationAttested} onChange={(event) => setGuardianVerificationAttested(event.target.checked)} />
+                      <span>I verified the guardian contact, recorded the guardian’s acceptance and relationship confirmation, and recorded consent for this version.</span>
+                    </label>
+                    <div className="form-actions"><button className="button" type="submit" disabled={busy || !linkParentUserId || !linkStudentUserId || !guardianVerificationAttested}>{busy ? "Working…" : "Link accounts"}</button></div>
+                  </form>
+                </>
+              )}
             </section>
           )}
 
@@ -731,13 +868,13 @@ export default function Home() {
                   </label>
                   <fieldset className="role-fieldset" disabled={!tenantId}>
                     <legend>Tenant roles</legend>
-                    {(["operator", "teacher"] as const).map((role) => (
+                    {(["operator", "teacher", "parent"] as const).map((role) => (
                       <label className="check-label" key={role}>
                         <input type="checkbox" checked={tenantRoles.includes(role)} onChange={(event) => setTenantRoles((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} />
                         <span>{role[0].toUpperCase() + role.slice(1)}</span>
                       </label>
                     ))}
-                    <small>Parent and Student access requires verified relationship and profile setup.</small>
+                    <small>Parent accounts can be created now. Student accounts require a verified guardian relationship and consent workflow before activation.</small>
                   </fieldset>
                   <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Create account"}</button></div>
                 </form>

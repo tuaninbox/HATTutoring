@@ -71,7 +71,7 @@ The BFF must not cache authenticated responses, strip required CSRF or `Set-Cook
 4. Keep the one-use pre-auth CSRF challenge at five minutes. Both `__Host-` cookies use `Secure`, `HttpOnly`, `Path=/`, no `Domain`, and `SameSite=Lax`.
 5. Sessions expire after 30 minutes idle or 12 hours absolute. Multiple concurrent devices are allowed. Require reauthentication before password or recovery-contact changes and before exceptional support access.
 6. Send a one-use password-reset link only to a previously verified email address; it expires after 15 minutes. Use generic responses and revoke all sessions after a reset completes. If no verified email is available, an authorized Admin or Operator, or a Teacher for Parent/Student accounts in their tenant, may initiate reset and communicate the reset flow through a separately verified channel. Never expose or set a readable password.
-7. Only a tenant-authorized workflow may initiate a guardian link using a verified guardian contact. The guardian must accept and confirm the child relationship. Record consent version, timestamp, and actor; require documented guardian consent before activating a student account or sending the child's learning data to an AI provider. Review jurisdiction-specific requirements before production.
+7. An Admin or Operator may link existing Parent and Student accounts within an authorized tenant after verifying the guardian contact, recording the guardian's acceptance and relationship confirmation, and documenting consent. The workflow records the consent version and the Parent as consent actor, creates the student profile if needed, grants the Student role, and audits the staff actor. Require documented guardian consent before activating a student account or sending the child's learning data to an AI provider. Review jurisdiction-specific requirements before production.
 
 ## 4. Security architecture and threat assessment
 
@@ -113,6 +113,7 @@ The BFF must not cache authenticated responses, strip required CSRF or `Set-Cook
 - Operator account creation, management, and password-reset initiation work only in assigned tenants, cannot grant platform Admin/Operator roles, and do not grant learning-record access.
 - Teacher can create Parent/Student accounts and initiate their password resets only within the teacher's tenant; learning results remain limited to assigned students/classes.
 - Admin can edit organization names/slugs and accounts across tenants. Operators can edit accounts and permitted tenant roles only in assigned tenants. Teachers can list and edit only Parent/Student accounts in their tenant; they cannot see or edit other accounts. Parents and Students can edit only their own account. Email and password changes require current-password verification and are never overridden by staff account administration.
+- Admin and assigned Operator can link a Parent and Student only within the authorized tenant after attesting that guardian contact verification, acceptance, relationship confirmation, and consent were recorded. The link is audited, and it activates the Student role only after the link is recorded; Teachers cannot activate links.
 - Parent cannot read an unlinked child's data or create/access an account for a child whose guardian link is not verified.
 - Student cannot access another student's profile, tests, answers, or results.
 - OIDC identity resolution uses `(provider, subject)`; changing or matching an email address alone never links accounts.
@@ -122,7 +123,7 @@ The BFF must not cache authenticated responses, strip required CSRF or `Set-Cook
 - Ten failed login attempts for one account within 15 minutes cause a 15-minute temporary block; authentication responses do not disclose whether an account exists, and failed attempts cannot cause a permanent lockout.
 - Sessions expire after 30 minutes idle or 12 hours absolute, while multiple devices may remain signed in. Password/recovery-contact changes and exceptional support access require reauthentication.
 - Password reset links are sent only to a previously verified email, expire after 15 minutes, and work once; reset completion revokes all sessions. The no-verified-email fallback is role-scoped and does not reveal or set a readable password.
-- A guardian link cannot become active until the verified-contact invitation is accepted and the relationship is confirmed. Consent version, timestamp, and actor are recorded; student-account activation and AI processing are blocked until documented consent exists.
+- A guardian link cannot become active until an Admin/Operator attests to verified contact, guardian acceptance, relationship confirmation, and consent. Consent version, timestamp, and Parent consent actor are recorded; the staff actor is audited. Student activation and AI processing are blocked until documented consent exists.
 - Account closure immediately revokes sessions and blocks ordinary access. Associated account, answer, saved prompt, and learning-history data enters archive mode for the configured retention period; after expiry it is purged or irreversibly anonymized. Test the default and a non-default `ARCHIVE_RETENTION_DAYS` value.
 
 ### Learning behavior acceptance tests (Phases 4–5)
@@ -222,6 +223,8 @@ Base path: `/api/v1`. JSON request/response bodies use snake_case. IDs are opaqu
 | `PATCH /tenants/{tenant_id}` | Admin | Edits organization name and slug; records an audit event. |
 | `GET /tenants/{tenant_id}/accounts` | Admin; assigned Operator; Teacher in tenant | Returns only accounts allowed by role. Teachers receive only Parent/Student accounts and no email address. |
 | `PATCH /tenants/{tenant_id}/accounts/{user_id}` | Admin; assigned Operator; Teacher for Parent/Student in tenant | Edits the account username within the caller's scope; audits the change. |
+| `POST /tenants/{tenant_id}/guardian-links` | Admin; assigned Operator | Links existing Parent and Student accounts within the tenant after staff attestation of verified guardian contact, acceptance, relationship confirmation, and consent; creates a Student profile if needed and grants the Student role. |
+| `POST /tenants/{tenant_id}/students` | Admin; assigned Operator | Creates the Student login, tenant membership, student profile, guardian link to an existing Parent, and Student role atomically after the same attestation; audits account and link creation. |
 | `PATCH /admin/accounts/{user_id}` | Admin | Edits a global account username, including accounts without tenant membership; audits the change. |
 | `POST /tenants/{tenant_id}/memberships` | Admin; assigned Operator; Teacher for eligible Parent/Student targets | Assigns allowed tenant roles. Platform Admin/Operator role grants and profile/consent constraints are enforced server-side. |
 | `GET /tenants/{tenant_id}/users` | Admin; Operator within assigned tenant | Minimal account/role listing for account management; never returns learning records. |

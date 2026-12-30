@@ -21,6 +21,9 @@ The application must support multiple tenant organizations within a deployment. 
 Capabilities:
 
 - Manage tenant organizations and accounts across all tenants, including account creation, deactivation, role assignment, and password-reset initiation.
+- Provision Parent accounts into a selected tenant. A Parent role with no verified child link grants no access to student records.
+- Provision a Student account and link it to a selected Parent in one operation after recording guardian verification, acceptance, relationship confirmation, and consent.
+- Link existing Parent and Student accounts across tenants only when both belong to the selected tenant and guardian verification, acceptance, relationship confirmation, and consent are recorded.
 - Edit organization names and slugs and manage account usernames and tenant role assignments across tenants.
 - Users manage their own email address and password; both changes require current-password verification. Admin account editing does not bypass this owner verification for email or password changes.
 - Support account administration without routine access to students' learning records.
@@ -32,6 +35,8 @@ Any exceptional access to learning records for support must be authorized, limit
 Capabilities within assigned tenant(s) only:
 
 - Create, update, and deactivate user accounts.
+- Link an existing Parent account and Student account within an assigned organization after recording guardian contact verification, acceptance, relationship confirmation, and consent.
+- Create and link a Student account to an existing Parent account in one operation within an assigned organization after recording guardian contact verification, acceptance, relationship confirmation, and consent.
 - View and edit accounts only within assigned tenant(s), including account usernames and tenant role assignments allowed by policy.
 - Manage tenant-scoped roles and initiate password resets.
 - Cannot manage accounts or roles in other tenants or assign platform-wide Admin/Operator roles.
@@ -44,6 +49,7 @@ Capabilities:
 - View and edit only Parent and Student accounts in the teacher's tenant; do not list or expose other accounts.
 - Change a Parent or Student tenant role only when the tenant's student-profile and verified-consent constraints pass.
 - Create Parent and Student accounts within their tenant.
+- Parent accounts may be provisioned before a child link exists; access to student data remains unavailable until the guardian link is verified and consented. Student activation remains gated on that workflow.
 - Initiate password resets for Parent and Student accounts within their tenant.
 - Create practice sets
 - Paste sample questions

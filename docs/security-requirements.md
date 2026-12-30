@@ -139,11 +139,12 @@ Use tenant-scoped permissions together with relationship-based authorization. Us
 
 Access boundaries:
 
-- Admins may manage tenant organizations, accounts, and tenant role assignments across tenants, including initiating password resets. They can edit organization names/slugs and account usernames. Email and password changes remain owner-only and require current-password verification. They must not have routine access to students' learning records. Any exceptional support access must be authorized, limited, and audited.
-- Operators may create, update, deactivate, and initiate password resets for accounts only within their assigned tenant(s). They may edit account usernames and permitted tenant roles in those organizations. They cannot grant platform-wide roles, access other tenants, or access learning records solely by virtue of the Operator role.
-- Teachers may create Parent and Student accounts, edit their usernames and permitted tenant roles, and initiate password resets for those accounts within their tenant. Account lists must include only Parent and Student accounts; teachers cannot view or edit other accounts. They may access educational progress and submitted answers only for students or classes assigned to them, and must not access private family information or unrelated account details.
+- Admins may manage tenant organizations, accounts, and tenant role assignments across tenants, including initiating password resets, provisioning Parent accounts, and creating/linking Student accounts. They can edit organization names/slugs and account usernames. Email and password changes remain owner-only and require current-password verification. They must not have routine access to students' learning records. Any exceptional support access must be authorized, limited, and audited.
+- Operators may create, update, deactivate, initiate password resets, and link Parent/Student accounts only within their assigned tenant(s); they can create a Student account linked to an existing Parent. They may edit account usernames and permitted tenant roles in those organizations. They cannot grant platform-wide roles, access other tenants, or access learning records solely by virtue of the Operator role.
+- Teachers may create Parent and Student accounts, edit their usernames and permitted tenant roles, and initiate password resets for those accounts within their tenant. They cannot create or activate guardian links. Account lists must include only Parent and Student accounts; teachers cannot view or edit other accounts. They may access educational progress and submitted answers only for students or classes assigned to them, and must not access private family information or unrelated account details.
 - Parents may access educational information only for their own linked child or children.
 - Parents may create or access a student account only for their own verified, linked child or children.
+- A Parent account may be provisioned before any child link exists. The Parent role alone grants no student-record access; each child access still requires a verified, accepted, consented link.
 - Students may practice questions and access only their own results and records.
 - Parents and Students may edit only their own account. Email and password changes require current-password verification; they cannot list or manage other accounts or tenant roles.
 
@@ -157,7 +158,7 @@ Permission identifiers and scope:
 - Parent: `create_linked_student_account` and `view_result_tenant` further restricted to verified linked children.
 - Student: `do_test_tenant` and `view_result_tenant` further restricted to their own records.
 
-Role grants must enforce allowed role targets: tenant Operators cannot grant Admin/Operator roles; Teachers can create, view, edit, or reset only Parent/Student accounts; Parents can create only verified linked-child accounts. Client-side menu visibility is not an authorization boundary; every list, edit, and role mutation is checked and audited by FastAPI.
+Role grants must enforce allowed role targets: tenant Operators cannot grant Admin/Operator roles; Teachers can create, view, edit, or reset only Parent/Student accounts; Parents can create only verified linked-child accounts. Admin/Operator guardian-link creation requires explicit attestation that guardian contact verification, acceptance, relationship confirmation, and consent were recorded. The link records the consent version and parent as consent actor, grants the Student role only after the link is created, and is audited with the staff actor. Client-side menu visibility is not an authorization boundary; every list, edit, link, and role mutation is checked and audited by FastAPI.
 
 Operator permissions are for account administration only; they do not grant read or write access to learning content or results. Platform Admin permissions apply across tenants to tenant/account administration, not routine educational-record access.
 

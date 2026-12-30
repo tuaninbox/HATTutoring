@@ -53,7 +53,9 @@ class ProvisionAccountRequest(BaseModel):
     email: str | None = Field(default=None, max_length=254)
     password: str = Field(min_length=12, max_length=128)
     tenant_id: UUID | None = None
-    tenant_roles: list[Literal["operator", "teacher"]] = Field(default_factory=list, max_length=2)
+    tenant_roles: list[Literal["operator", "teacher", "parent"]] = Field(
+        default_factory=list, max_length=3
+    )
 
     @field_validator("username")
     @classmethod
@@ -141,6 +143,54 @@ class UpdateManagedAccountRequest(BaseModel):
         normalized = value.strip()
         if len(normalized) < 3:
             raise ValueError("Username must contain at least 3 characters")
+        return normalized
+
+
+class GuardianLinkRequest(BaseModel):
+    parent_user_id: UUID
+    student_user_id: UUID
+    consent_version: str = Field(min_length=1, max_length=64)
+    guardian_verification_attested: bool
+
+    @field_validator("consent_version")
+    @classmethod
+    def normalize_consent_version(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Consent version cannot be empty")
+        return normalized
+
+
+class ProvisionStudentRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=80)
+    email: str | None = Field(default=None, max_length=254)
+    password: str = Field(min_length=12, max_length=128)
+    year_level: int | None = Field(default=None, ge=1, le=12)
+    parent_user_id: UUID
+    consent_version: str = Field(min_length=1, max_length=64)
+    guardian_verification_attested: bool
+
+    @field_validator("username")
+    @classmethod
+    def normalize_student_username(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("Username must contain at least 3 characters")
+        return normalized
+
+    @field_validator("email")
+    @classmethod
+    def normalize_student_email(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return validate_email_address(value)
+
+    @field_validator("consent_version")
+    @classmethod
+    def normalize_student_consent_version(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Consent version cannot be empty")
         return normalized
 
 

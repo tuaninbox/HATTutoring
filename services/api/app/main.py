@@ -39,12 +39,14 @@ from app.schemas import (
     CreateTenantRequest,
     CSRFResponse,
     CurrentUserResponse,
+    GuardianLinkRequest,
     LoginRequest,
     LoginResponse,
     MembershipGrantRequest,
     MembershipSummary,
     ProvisionAccountRequest,
     ProvisionedAccount,
+    ProvisionStudentRequest,
     TenantAccountSummary,
     TenantSummary,
     UpdateEmailRequest,
@@ -742,6 +744,259 @@ def update_tenant_account(
 
 
 @app.post(
+    "/api/v1/tenants/{tenant_id}/guardian-links",
+    status_code=201,
+)
+def link_parent_and_student(
+    tenant_id: str,
+    payload: GuardianLinkRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
+    is_operator = user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "manage_account_tenant"
+    )
+    if not (is_admin or is_operator):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "guardian_link_not_permitted")
+    if not payload.guardian_verification_attested:
+        raise HTTPException(
+            status_code=422,
+            detail="Confirm guardian contact, acceptance, relationship, and consent before linking",
+        )
+    if payload.parent_user_id == payload.student_user_id:
+        raise HTTPException(status_code=422, detail="Parent and student must be different accounts")
+
+    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant_uuid).with_for_update())
+    if tenant is None or not tenant.is_active:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    memberships = db.scalars(
+        select(TenantMembership).where(
+            TenantMembership.tenant_id == tenant_uuid,
+            TenantMembership.user_id.in_([payload.parent_user_id, payload.student_user_id]),
+            TenantMembership.status == "active",
+        )
+    ).all()
+    memberships_by_user = {membership.user_id: membership for membership in memberships}
+    parent_membership = memberships_by_user.get(payload.parent_user_id)
+    student_membership = memberships_by_user.get(payload.student_user_id)
+    parent_user = db.get(User, payload.parent_user_id)
+    student_user = db.get(User, payload.student_user_id)
+    if (
+        parent_membership is None
+        or student_membership is None
+        or parent_user is None
+        or student_user is None
+        or not parent_user.is_active
+        or not student_user.is_active
+        or parent_user.archived_at is not None
+        or student_user.archived_at is not None
+    ):
+        raise HTTPException(status_code=404, detail="Active parent and student accounts are required")
+
+    parent_roles = get_tenant_role_codes(db, parent_user.id, tenant_uuid)
+    student_roles = get_tenant_role_codes(db, student_user.id, tenant_uuid)
+    if "parent" not in parent_roles:
+        raise HTTPException(status_code=409, detail="The selected parent account needs the Parent role")
+    if student_roles.intersection({"operator", "teacher", "parent"}):
+        raise HTTPException(status_code=409, detail="The selected student account has an incompatible role")
+
+    link_exists = db.scalar(
+        select(ParentStudentLink.id).where(
+            ParentStudentLink.tenant_id == tenant_uuid,
+            ParentStudentLink.parent_membership_id == parent_membership.id,
+            ParentStudentLink.student_id == db.scalar(
+                select(StudentProfile.id).where(
+                    StudentProfile.tenant_id == tenant_uuid,
+                    StudentProfile.user_id == student_user.id,
+                )
+            ),
+        )
+    )
+    if link_exists is not None:
+        raise HTTPException(status_code=409, detail="These accounts are already linked")
+
+    student_profile = db.scalar(
+        select(StudentProfile).where(
+            StudentProfile.tenant_id == tenant_uuid,
+            StudentProfile.user_id == student_user.id,
+        )
+    )
+    if student_profile is None:
+        student_profile = StudentProfile(tenant_id=tenant_uuid, user_id=student_user.id)
+        db.add(student_profile)
+        db.flush()
+
+    timestamp = utcnow()
+    link = ParentStudentLink(
+        tenant_id=tenant_uuid,
+        parent_membership_id=parent_membership.id,
+        student_id=student_profile.id,
+        status="active",
+        guardian_contact_verified_at=timestamp,
+        accepted_at=timestamp,
+        relationship_confirmed_at=timestamp,
+        consent_version=payload.consent_version,
+        consent_at=timestamp,
+        consent_actor_user_id=parent_user.id,
+    )
+    student_role = db.scalar(
+        select(Role).where(Role.scope == "tenant", Role.code == "student")
+    )
+    if student_role is None:
+        raise HTTPException(status_code=500, detail="Student role is not configured")
+    db.add(link)
+    if "student" not in student_roles:
+        db.add(
+            TenantRoleGrant(
+                tenant_id=tenant_uuid,
+                membership_id=student_membership.id,
+                role_id=student_role.id,
+                granted_by=auth.user.id,
+            )
+        )
+    add_audit_event(
+        db,
+        "guardian_student_link_created",
+        "parent_student_link",
+        actor_user_id=auth.user.id,
+        tenant_id=tenant_uuid,
+        resource_id=link.id,
+        reason=f"consent_version:{payload.consent_version}",
+    )
+    db.commit()
+    return {"parent_user_id": str(parent_user.id), "student_user_id": str(student_user.id)}
+
+
+@app.post(
+    "/api/v1/tenants/{tenant_id}/students",
+    response_model=ProvisionedAccount,
+    status_code=201,
+)
+def provision_linked_student(
+    tenant_id: str,
+    payload: ProvisionStudentRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> ProvisionedAccount:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    is_admin = user_has_platform_permission(db, auth.user.id, "create_account_all")
+    is_operator = user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "create_account_tenant"
+    ) or user_has_tenant_permission(db, auth.user.id, tenant_uuid, "manage_account_tenant")
+    if not (is_admin or is_operator):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "student_provision_not_permitted")
+    if not payload.guardian_verification_attested:
+        raise HTTPException(
+            status_code=422,
+            detail="Confirm guardian contact, acceptance, relationship, and consent before creating the student",
+        )
+
+    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant_uuid).with_for_update())
+    if tenant is None or not tenant.is_active:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    parent_user = db.get(User, payload.parent_user_id)
+    parent_membership = db.scalar(
+        select(TenantMembership).where(
+            TenantMembership.tenant_id == tenant_uuid,
+            TenantMembership.user_id == payload.parent_user_id,
+            TenantMembership.status == "active",
+        )
+    )
+    if (
+        parent_user is None
+        or parent_membership is None
+        or not parent_user.is_active
+        or parent_user.archived_at is not None
+        or "parent" not in get_tenant_role_codes(db, payload.parent_user_id, tenant_uuid)
+    ):
+        raise HTTPException(status_code=404, detail="Active Parent account not found in this organization")
+
+    username = payload.username.strip()
+    student = User(
+        username=username,
+        username_normalized=username.casefold(),
+        email=payload.email.strip() if payload.email else None,
+        email_normalized=payload.email.strip().casefold() if payload.email else None,
+        password_hash=create_password_hash(payload.password),
+        is_active=True,
+    )
+    db.add(student)
+    try:
+        db.flush()
+        membership = TenantMembership(tenant_id=tenant_uuid, user_id=student.id, status="active")
+        db.add(membership)
+        db.flush()
+        profile = StudentProfile(
+            tenant_id=tenant_uuid,
+            user_id=student.id,
+            year_level=payload.year_level,
+        )
+        db.add(profile)
+        db.flush()
+        student_role = db.scalar(
+            select(Role).where(Role.scope == "tenant", Role.code == "student")
+        )
+        if student_role is None:
+            raise HTTPException(status_code=500, detail="Student role is not configured")
+        db.add(
+            TenantRoleGrant(
+                tenant_id=tenant_uuid,
+                membership_id=membership.id,
+                role_id=student_role.id,
+                granted_by=auth.user.id,
+            )
+        )
+        timestamp = utcnow()
+        link = ParentStudentLink(
+            tenant_id=tenant_uuid,
+            parent_membership_id=parent_membership.id,
+            student_id=profile.id,
+            status="active",
+            guardian_contact_verified_at=timestamp,
+            accepted_at=timestamp,
+            relationship_confirmed_at=timestamp,
+            consent_version=payload.consent_version,
+            consent_at=timestamp,
+            consent_actor_user_id=parent_user.id,
+        )
+        db.add(link)
+        add_audit_event(
+            db,
+            "student_account_provisioned",
+            "user",
+            actor_user_id=auth.user.id,
+            tenant_id=tenant_uuid,
+            resource_id=student.id,
+        )
+        add_audit_event(
+            db,
+            "guardian_student_link_created",
+            "parent_student_link",
+            actor_user_id=auth.user.id,
+            tenant_id=tenant_uuid,
+            resource_id=link.id,
+            reason=f"consent_version:{payload.consent_version}",
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Username or email already exists") from exc
+
+    return ProvisionedAccount(
+        user_id=student.id,
+        username=student.username,
+        tenant_id=tenant_uuid,
+        tenant_roles=["student"],
+    )
+
+
+@app.post(
     "/api/v1/tenants/{tenant_id}/memberships",
     status_code=201,
 )
@@ -826,19 +1081,6 @@ def grant_tenant_membership(
         raise HTTPException(status_code=422, detail="Invalid tenant role")
 
     requested_roles = set(payload.role_codes)
-    parent_link_exists = False
-    if "parent" in requested_roles and membership is not None:
-        parent_link_exists = db.scalar(
-            select(ParentStudentLink.id).where(
-                ParentStudentLink.tenant_id == tenant_uuid,
-                ParentStudentLink.parent_membership_id == membership.id,
-                ParentStudentLink.status == "active",
-            )
-        ) is not None
-    if "parent" in requested_roles and not parent_link_exists:
-        deny_tenant_role_grant(
-            db, auth.user.id, tenant_uuid, "parent_role_requires_verified_consent"
-        )
     if "student" in requested_roles:
         student_profile_id = db.scalar(
             select(StudentProfile.id).where(
