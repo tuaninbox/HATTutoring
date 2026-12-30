@@ -757,18 +757,22 @@ export default function Home() {
         <section className="panel status-panel" aria-live="polite">Loading your account…</section>
       ) : user ? (
         <>
-          <section className="welcome">
-            <div>
-              <p className="eyebrow">Account</p>
-              <h1>Welcome, {user.username}</h1>
-              <p className="muted">Your account summary and tools are organized below.</p>
-            </div>
-          </section>
-          <nav className="section-nav" aria-label="Account sections">
-            <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
-            <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>
-            <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>
-          </nav>
+          {!canManageAccounts && user.memberships.some((membership) => membership.roles.includes("student") || membership.roles.includes("parent")) && (
+            <section className="welcome">
+              <div>
+                <p className="eyebrow">Account</p>
+                <h1>Welcome, {user.username}</h1>
+                <p className="muted">Your account summary and tools are organized below.</p>
+              </div>
+            </section>
+          )}
+          {canManageAccounts && (
+            <nav className="section-nav" aria-label="Account sections">
+              <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
+              <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>
+              <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>
+            </nav>
+          )}
 
           <section className="panel overview-panel" hidden={section !== "overview"}>
             <p className="eyebrow">Overview</p>
