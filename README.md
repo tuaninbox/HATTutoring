@@ -45,12 +45,25 @@ and platform-admin provisioning of user accounts.
    the retention period. Operator and Teacher roles are available in the account form.
    Student and Parent onboarding requires profile and verified-consent flows and cannot
    be granted from this form.
+   The API prevents archiving the last active platform Admin. A user cannot self-archive
+   as the last active tenant account or last tenant Operator; a platform Admin can
+   archive those tenant accounts through the administration controls.
 
 6. To purge expired account archives, run the API-owned purge command on a scheduled basis:
 
    ```sh
    docker compose exec api python -m app.archive
    ```
+
+If every platform Admin account has been archived, restore one during its retention
+period from the API container and set a new password:
+
+```sh
+docker compose exec -it api python -m app.recover_admin
+```
+
+The command asks for the archived Admin username and a new password. It only works when
+no active platform Admin exists and an unexpired archive is still available.
 
 The Compose file is a local development topology, not a production deployment. Before
 production, add the approved TLS reverse proxy, configure trusted proxy forwarding, provide

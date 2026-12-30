@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
@@ -330,7 +330,9 @@ def provision_account(
     tenant = None
     roles: list[Role] = []
     if payload.tenant_id is not None:
-        tenant = db.get(Tenant, payload.tenant_id)
+        tenant = db.scalar(
+            select(Tenant).where(Tenant.id == payload.tenant_id).with_for_update()
+        )
         if tenant is None or not tenant.is_active:
             raise HTTPException(status_code=404, detail="Tenant not found")
     if payload.tenant_roles:
@@ -480,7 +482,9 @@ def grant_tenant_membership(
             db, auth.user.id, tenant_uuid, "membership_grant_not_permitted"
         )
 
-    tenant = db.get(Tenant, tenant_uuid)
+    tenant = db.scalar(
+        select(Tenant).where(Tenant.id == tenant_uuid).with_for_update()
+    )
     target_user = db.get(User, payload.user_id)
     if tenant is None or not tenant.is_active or target_user is None or not target_user.is_active:
         raise HTTPException(status_code=404, detail="Tenant or user not found")
@@ -643,6 +647,8 @@ def archive_own_account(
     db: Session = Depends(get_db),
 ) -> ArchiveResponse:
     require_csrf(request, db, auth)
+    lock_user_tenants(db, auth.user.id)
+    ensure_self_archive_allowed(db, auth.user.id)
     archive = archive_user(db, auth.user, actor_user_id=auth.user.id)
     db.commit()
     clear_auth_cookie(response, session_cookie_name())
@@ -669,6 +675,8 @@ def archive_user_as_admin(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
+    lock_user_tenants(db, user.id)
+    ensure_not_last_platform_admin(db, auth.user.id, user)
     archive = archive_user(db, user, actor_user_id=auth.user.id)
     db.commit()
     return ArchiveResponse(
@@ -764,6 +772,158 @@ def archive_user(db: Session, user: User, actor_user_id: UUID | None) -> Account
     )
     db.flush()
     return archive
+
+
+def lock_user_tenants(db: Session, user_id: UUID) -> None:
+    tenant_ids = db.scalars(
+        select(TenantMembership.tenant_id)
+        .where(
+            TenantMembership.user_id == user_id,
+            TenantMembership.status == "active",
+        )
+        .order_by(TenantMembership.tenant_id)
+    ).all()
+    if tenant_ids:
+        db.scalars(
+            select(Tenant)
+            .where(Tenant.id.in_(tenant_ids))
+            .order_by(Tenant.id)
+            .with_for_update()
+        ).all()
+
+
+def ensure_self_archive_allowed(db: Session, user_id: UUID) -> None:
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    ensure_not_last_platform_admin(db, user_id, user)
+
+    tenant_ids = db.scalars(
+        select(TenantMembership.tenant_id).where(
+            TenantMembership.user_id == user_id,
+            TenantMembership.status == "active",
+        )
+    ).all()
+    for tenant_id in tenant_ids:
+        active_tenant_accounts = db.scalar(
+            select(func.count(func.distinct(User.id)))
+            .select_from(User)
+            .join(TenantMembership, TenantMembership.user_id == User.id)
+            .where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.status == "active",
+                User.is_active.is_(True),
+                User.archived_at.is_(None),
+            )
+        ) or 0
+        if active_tenant_accounts <= 1:
+            reject_account_archive(
+                db,
+                user_id,
+                "last_tenant_account_self_archive",
+                "The last active account in a tenant can only be archived by a platform administrator.",
+                tenant_id,
+            )
+
+        is_operator = db.scalar(
+            select(TenantRoleGrant.id)
+            .join(TenantMembership, TenantMembership.id == TenantRoleGrant.membership_id)
+            .join(Role, Role.id == TenantRoleGrant.role_id)
+            .where(
+                TenantRoleGrant.tenant_id == tenant_id,
+                TenantMembership.user_id == user_id,
+                TenantMembership.status == "active",
+                Role.scope == "tenant",
+                Role.code == "operator",
+            )
+            .limit(1)
+        ) is not None
+        if is_operator:
+            active_operators = db.scalar(
+                select(func.count(func.distinct(User.id)))
+                .select_from(User)
+                .join(TenantMembership, TenantMembership.user_id == User.id)
+                .join(TenantRoleGrant, TenantRoleGrant.membership_id == TenantMembership.id)
+                .join(Role, Role.id == TenantRoleGrant.role_id)
+                .where(
+                    TenantMembership.tenant_id == tenant_id,
+                    TenantMembership.status == "active",
+                    TenantRoleGrant.tenant_id == tenant_id,
+                    Role.scope == "tenant",
+                    Role.code == "operator",
+                    User.is_active.is_(True),
+                    User.archived_at.is_(None),
+                )
+            ) or 0
+            if active_operators <= 1:
+                reject_account_archive(
+                    db,
+                    user_id,
+                    "last_tenant_operator_self_archive",
+                    "The last active tenant Operator cannot archive their own account. Ask a platform administrator to archive it.",
+                    tenant_id,
+                )
+
+
+def ensure_not_last_platform_admin(db: Session, actor_user_id: UUID, target: User) -> None:
+    if not target.is_active or target.archived_at is not None:
+        return
+    target_is_admin = db.scalar(
+        select(PlatformRoleGrant.user_id)
+        .join(Role, Role.id == PlatformRoleGrant.role_id)
+        .where(
+            PlatformRoleGrant.user_id == target.id,
+            Role.scope == "platform",
+            Role.code == "admin",
+        )
+        .limit(1)
+    ) is not None
+    if not target_is_admin:
+        return
+    db.scalar(
+        select(Role.id)
+        .where(Role.scope == "platform", Role.code == "admin")
+        .with_for_update()
+    )
+    active_admins = db.scalar(
+        select(func.count(func.distinct(User.id)))
+        .select_from(User)
+        .join(PlatformRoleGrant, PlatformRoleGrant.user_id == User.id)
+        .join(Role, Role.id == PlatformRoleGrant.role_id)
+        .where(
+            Role.scope == "platform",
+            Role.code == "admin",
+            User.is_active.is_(True),
+            User.archived_at.is_(None),
+        )
+    ) or 0
+    if active_admins <= 1:
+        reject_account_archive(
+            db,
+            actor_user_id,
+            "last_platform_admin_archive",
+            "The last active platform administrator cannot be archived.",
+        )
+
+
+def reject_account_archive(
+    db: Session,
+    actor_user_id: UUID,
+    reason: str,
+    message: str,
+    tenant_id: UUID | None = None,
+) -> NoReturn:
+    add_audit_event(
+        db,
+        "account_archive_blocked",
+        "user",
+        actor_user_id=actor_user_id,
+        tenant_id=tenant_id,
+        outcome="failure",
+        reason=reason,
+    )
+    db.commit()
+    raise HTTPException(status_code=409, detail=message)
 
 
 def revoke_user_sessions(

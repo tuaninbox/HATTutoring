@@ -34,8 +34,12 @@ def main() -> int:
             select(Role).where(Role.scope == "platform", Role.code == "admin")
         )
         existing_admin = db.scalar(
-            select(PlatformRoleGrant.user_id).where(
-                PlatformRoleGrant.role_id == admin_role.id
+            select(PlatformRoleGrant.user_id)
+            .join(User, User.id == PlatformRoleGrant.user_id)
+            .where(
+                PlatformRoleGrant.role_id == admin_role.id,
+                User.is_active.is_(True),
+                User.archived_at.is_(None),
             )
         )
         if existing_admin is not None:
