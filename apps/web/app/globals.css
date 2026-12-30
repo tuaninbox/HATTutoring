@@ -68,6 +68,18 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .danger-panel { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-color: #ecd5d1; }
 .danger-panel h2 { margin-bottom: 7px; }
 .danger-panel p:last-child { margin-bottom: 0; }
+.section-nav { display: flex; gap: 6px; margin: 0 0 18px; border-bottom: 1px solid var(--line); }
+.section-nav button { color: var(--muted); border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 12px 15px; font-size: 13px; font-weight: 700; }
+.section-nav button:hover, .section-nav button.active { color: var(--green); }
+.section-nav button.active { border-bottom-color: var(--green); }
+.overview-panel h2 { margin-bottom: 8px; }
+.overview-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 24px; }
+.overview-card { text-align: left; display: grid; gap: 8px; min-height: 96px; padding: 17px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: #fbfdfb; }
+.overview-card:hover { border-color: #9fc4b1; background: #f1f8f3; }
+.overview-card span { color: var(--muted); font-size: 12px; }
+.settings-divider { height: 1px; background: var(--line); margin: 30px 0; }
+.form-error { color: #9f2f24; font-size: 13px; }
+.account-archive-row { margin-top: 4px; }
 .optional { color: var(--muted); font-size: 11px; font-weight: 400; margin-left: 3px; }
 .form-actions { grid-column: 1 / -1; padding-top: 3px; }
 .feedback { position: fixed; bottom: 18px; right: 20px; max-width: min(440px, calc(100vw - 40px)); border: 1px solid var(--line); border-radius: 10px; padding: 13px 17px; background: white; box-shadow: 0 8px 30px rgba(24, 43, 39, .1); }
@@ -87,4 +99,6 @@ footer span { padding: 0 7px; color: #b8c5be; }
   .form-actions { grid-column: 1; }
   .membership-list li { align-items: flex-start; flex-direction: column; }
   .danger-panel { align-items: flex-start; flex-direction: column; }
+  .section-nav { overflow-x: auto; }
+  .section-nav button { padding-inline: 10px; white-space: nowrap; }
 }

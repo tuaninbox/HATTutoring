@@ -5,6 +5,27 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+def validate_email_address(value: str) -> str:
+    email = value.strip()
+    if (
+        len(email) > 254
+        or email.count("@") != 1
+        or any(character.isspace() for character in email)
+    ):
+        raise ValueError("Enter a valid email address")
+    local, domain = email.rsplit("@", 1)
+    if (
+        not local
+        or len(local) > 64
+        or "." not in domain
+        or domain.startswith(".")
+        or domain.endswith(".")
+        or ".." in domain
+    ):
+        raise ValueError("Enter a valid email address")
+    return email
+
+
 class CSRFResponse(BaseModel):
     csrf_token: str
 
@@ -29,6 +50,7 @@ class LoginResponse(BaseModel):
 
 class ProvisionAccountRequest(BaseModel):
     username: str = Field(min_length=3, max_length=80)
+    email: str | None = Field(default=None, max_length=254)
     password: str = Field(min_length=12, max_length=128)
     tenant_id: UUID | None = None
     tenant_roles: list[Literal["operator", "teacher"]] = Field(default_factory=list, max_length=2)
@@ -50,6 +72,13 @@ class ProvisionAccountRequest(BaseModel):
             raise ValueError("A tenant is required when assigning a tenant role")
         return value
 
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return validate_email_address(value)
+
 
 class ProvisionedAccount(BaseModel):
     user_id: UUID
@@ -61,6 +90,7 @@ class ProvisionedAccount(BaseModel):
 class AdminAccountSummary(BaseModel):
     user_id: UUID
     username: str
+    email: str | None = None
     is_active: bool
     archived_at: datetime | None
 
@@ -90,8 +120,24 @@ class MembershipSummary(BaseModel):
 class CurrentUserResponse(BaseModel):
     user_id: UUID
     username: str
+    email: str | None = None
     platform_roles: list[str]
     memberships: list[MembershipSummary]
+
+
+class UpdateEmailRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_email: str = Field(min_length=3, max_length=254)
+
+    @field_validator("new_email")
+    @classmethod
+    def normalize_new_email(cls, value: str) -> str:
+        return validate_email_address(value)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
 
 
 class CreateTenantRequest(BaseModel):

@@ -6,12 +6,14 @@ type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = {
   user_id: string;
   username: string;
+  email: string | null;
   platform_roles: string[];
   memberships: Membership[];
 };
 type Tenant = { id: string; name: string; slug: string };
-type AdminAccount = { user_id: string; username: string; is_active: boolean; archived_at: string | null };
+type AdminAccount = { user_id: string; username: string; email: string | null; is_active: boolean; archived_at: string | null };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
+type Section = "overview" | "account" | "organizations" | "administration";
 type ApiError = { error?: { message?: string }; detail?: string };
 
 async function readError(response: Response): Promise<string> {
@@ -43,6 +45,7 @@ export default function Home() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [accounts, setAccounts] = useState<AdminAccount[]>([]);
   const [archives, setArchives] = useState<AdminArchive[]>([]);
+  const [section, setSection] = useState<Section>("overview");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -50,6 +53,7 @@ export default function Home() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [newUsername, setNewUsername] = useState("");
+  const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [tenantId, setTenantId] = useState("");
   const [tenantRoles, setTenantRoles] = useState<string[]>([]);
@@ -58,6 +62,11 @@ export default function Home() {
   const [membershipUserId, setMembershipUserId] = useState("");
   const [membershipTenantId, setMembershipTenantId] = useState("");
   const [membershipRoles, setMembershipRoles] = useState<string[]>([]);
+  const [emailDraft, setEmailDraft] = useState("");
+  const [emailCurrentPassword, setEmailCurrentPassword] = useState("");
+  const [passwordCurrentPassword, setPasswordCurrentPassword] = useState("");
+  const [newAccountPassword, setNewAccountPassword] = useState("");
+  const [confirmAccountPassword, setConfirmAccountPassword] = useState("");
 
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
 
@@ -68,6 +77,7 @@ export default function Home() {
         const current = await getCurrentUser();
         if (!active) return;
         setUser(current);
+        setEmailDraft(current?.email ?? "");
         const token = await getCsrfToken();
         if (active) setCsrfToken(token);
       } catch (cause) {
@@ -149,6 +159,8 @@ export default function Home() {
       const current = await getCurrentUser();
       if (!current) throw new Error("Login completed, but the session could not be loaded.");
       setUser(current);
+      setEmailDraft(current.email ?? "");
+      setSection("overview");
       setCsrfToken(result.csrf_token);
       setPassword("");
       setNotice("You’re signed in.");
@@ -169,11 +181,60 @@ export default function Home() {
         headers: { "X-CSRF-Token": freshToken }
       });
       if (!response.ok) throw new Error(await readError(response));
-      setUser(null);
-      setCsrfToken("");
-      setNotice("You’re signed out.");
+      window.location.assign("/login");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Sign out failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateEmail(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/v1/auth/account/email", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ current_password: emailCurrentPassword, new_email: emailDraft })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const result = (await response.json()) as { email: string };
+      setUser((current) => current ? { ...current, email: result.email } : current);
+      setEmailDraft(result.email);
+      setEmailCurrentPassword("");
+      setNotice("Email address updated.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Email update failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleChangePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (newAccountPassword !== confirmAccountPassword) {
+      setError("The new passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/v1/auth/account/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ current_password: passwordCurrentPassword, new_password: newAccountPassword })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setPasswordCurrentPassword("");
+      setNewAccountPassword("");
+      setConfirmAccountPassword("");
+      setNotice("Password changed. Other signed-in sessions have been signed out.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Password change failed.");
     } finally {
       setBusy(false);
     }
@@ -190,6 +251,7 @@ export default function Home() {
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
         body: JSON.stringify({
           username: newUsername,
+          ...(newEmail.trim() ? { email: newEmail.trim() } : {}),
           password: newPassword,
           ...(tenantId ? { tenant_id: tenantId } : {}),
           tenant_roles: tenantRoles
@@ -198,6 +260,7 @@ export default function Home() {
       if (!response.ok) throw new Error(await readError(response));
       const account = (await response.json()) as { username: string; tenant_roles: string[] };
       setNewUsername("");
+      setNewEmail("");
       setNewPassword("");
       setNotice(`Account “${account.username}” created${account.tenant_roles.length ? ` with ${account.tenant_roles.join(" and ")} access` : ""}.`);
       await reloadAdminData();
@@ -324,7 +387,7 @@ export default function Home() {
     <main className="shell">
       <header className="topbar">
         <a className="brand" href="/" aria-label="AI Tutor home">AI Tutor</a>
-        {user && <button className="button button-quiet" onClick={handleLogout} disabled={busy}>Sign out</button>}
+        {user && <button type="button" className="button button-quiet" onClick={handleLogout} disabled={busy}>Sign out</button>}
       </header>
 
       {loading ? (
@@ -335,10 +398,65 @@ export default function Home() {
             <div>
               <p className="eyebrow">Account</p>
               <h1>Welcome, {user.username}</h1>
-              <p className="muted">You’re signed in to AI Tutor.</p>
+              <p className="muted">Choose a section to continue.</p>
             </div>
           </section>
-          <section className="panel">
+          <nav className="section-nav" aria-label="Account sections">
+            <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
+            <button type="button" className={section === "account" ? "active" : ""} aria-current={section === "account" ? "page" : undefined} onClick={() => setSection("account")}>My account</button>
+            <button type="button" className={section === "organizations" ? "active" : ""} aria-current={section === "organizations" ? "page" : undefined} onClick={() => setSection("organizations")}>Organizations</button>
+            {isAdmin && <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>}
+          </nav>
+
+          <section className="panel overview-panel" hidden={section !== "overview"}>
+            <p className="eyebrow">Overview</p>
+            <h2>Your AI Tutor account</h2>
+            <p className="muted">Use My account to update your email or password. Organizations shows your tenant access.</p>
+            <div className="overview-cards">
+              <button type="button" className="overview-card" onClick={() => setSection("account")}><strong>My account</strong><span>Update email and password</span></button>
+              <button type="button" className="overview-card" onClick={() => setSection("organizations")}><strong>Organizations</strong><span>{user.memberships.length} tenant memberships</span></button>
+              {isAdmin && <button type="button" className="overview-card" onClick={() => setSection("administration")}><strong>Administration</strong><span>Manage tenants and accounts</span></button>}
+            </div>
+          </section>
+
+          <section className="panel account-settings" hidden={section !== "account"}>
+            <div className="section-heading"><div><p className="eyebrow">My account</p><h2>Email address</h2></div></div>
+            <p className="muted form-intro">Confirm your current password before changing your email.</p>
+            <form className="form-grid admin-form" onSubmit={handleUpdateEmail}>
+              <label>Email address
+                <input type="email" autoComplete="email" maxLength={254} required value={emailDraft} onChange={(event) => setEmailDraft(event.target.value)} />
+              </label>
+              <label>Current password
+                <input type="password" autoComplete="current-password" required value={emailCurrentPassword} onChange={(event) => setEmailCurrentPassword(event.target.value)} />
+              </label>
+              <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Update email"}</button></div>
+            </form>
+
+            <div className="settings-divider" />
+            <div className="section-heading"><div><p className="eyebrow">Security</p><h2>Change password</h2></div></div>
+            <p className="muted form-intro">Your current password is required. Other active sessions will be signed out.</p>
+            <form className="form-grid admin-form" onSubmit={handleChangePassword}>
+              <label>Current password
+                <input type="password" autoComplete="current-password" required value={passwordCurrentPassword} onChange={(event) => setPasswordCurrentPassword(event.target.value)} />
+              </label>
+              <label>New password
+                <input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={newAccountPassword} onChange={(event) => setNewAccountPassword(event.target.value)} />
+                <small>At least 12 characters.</small>
+              </label>
+              <label>Confirm new password
+                <input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={confirmAccountPassword} onChange={(event) => setConfirmAccountPassword(event.target.value)} />
+              </label>
+              <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Change password"}</button></div>
+            </form>
+
+            <div className="settings-divider" />
+            <div className="danger-panel account-archive-row">
+              <div><p className="eyebrow">Account controls</p><h2>Archive your account</h2><p className="muted">This signs you out and schedules your account for deletion after the retention period.</p></div>
+              <button className="button button-danger" onClick={() => void archiveOwnAccount()} disabled={busy}>Archive my account</button>
+            </div>
+          </section>
+
+          <section className="panel" hidden={section !== "organizations"}>
             <div className="section-heading">
               <div><p className="eyebrow">Your access</p><h2>Organizations</h2></div>
             </div>
@@ -356,7 +474,7 @@ export default function Home() {
             ) : <p className="empty">Your account isn’t assigned to an organization yet.</p>}
           </section>
 
-          {isAdmin && (
+          {isAdmin && section === "administration" && (
             <>
               <section className="panel">
                 <div className="section-heading"><div><p className="eyebrow">Administration</p><h2>Create a tenant</h2></div></div>
@@ -383,6 +501,9 @@ export default function Home() {
                 <form className="form-grid admin-form" onSubmit={handleProvision}>
                   <label>Username
                     <input autoComplete="off" minLength={3} maxLength={80} required value={newUsername} onChange={(event) => setNewUsername(event.target.value)} />
+                  </label>
+                  <label>Email address <span className="optional">optional</span>
+                    <input type="email" autoComplete="email" maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} />
                   </label>
                   <label>Initial password
                     <input autoComplete="new-password" type="password" minLength={12} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />
@@ -440,7 +561,7 @@ export default function Home() {
                 <div className="section-heading"><div><p className="eyebrow">Accounts</p><h2>Manage accounts</h2></div></div>
                 {accounts.length ? <ul className="admin-list">{accounts.map((account) => (
                   <li key={account.user_id}>
-                    <div><strong>{account.username}</strong><small>{account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</small></div>
+                    <div><strong>{account.username}</strong><small>{account.email ? `${account.email} · ` : ""}{account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</small></div>
                     {account.is_active && account.user_id !== user.user_id && <button className="button button-quiet button-small" onClick={() => void archiveAccount(account)} disabled={busy}>Archive</button>}
                   </li>
                 ))}</ul> : <p className="empty">No accounts found.</p>}
@@ -458,10 +579,6 @@ export default function Home() {
             </>
           )}
 
-          <section className="panel danger-panel">
-            <div><p className="eyebrow">Account controls</p><h2>Archive your account</h2><p className="muted">This signs you out and schedules your account for deletion after the retention period.</p></div>
-            <button className="button button-danger" onClick={() => void archiveOwnAccount()} disabled={busy}>Archive my account</button>
-          </section>
         </>
       ) : (
         <section className="login-layout">

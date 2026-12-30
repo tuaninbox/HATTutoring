@@ -78,7 +78,8 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
     responseHeaders.append("set-cookie", value);
   }
 
-  return new Response(upstream.body, {
+  const responseBody = upstream.status === 204 ? null : upstream.body;
+  return new Response(responseBody, {
     status: upstream.status,
     headers: responseHeaders
   });

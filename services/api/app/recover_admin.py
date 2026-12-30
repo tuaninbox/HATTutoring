@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from app.audit import add_audit_event
 from app.db import SessionLocal
 from app.models import AccountArchive, PlatformRoleGrant, Role, User, utcnow
-from app.security import create_password_hash, as_utc
+from app.security import as_utc, create_password_hash
 
 
 def main() -> int:

@@ -39,6 +39,8 @@ class User(Base):
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     username: Mapped[str] = mapped_column(String(80), nullable=False)
     username_normalized: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    email: Mapped[str | None] = mapped_column(String(254))
+    email_normalized: Mapped[str | None] = mapped_column(String(254))
     password_hash: Mapped[str | None] = mapped_column(String(512))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -54,6 +56,7 @@ class User(Base):
             "(archived_at IS NOT NULL AND purge_after IS NOT NULL)",
             name="ck_users_archive_dates_consistent",
         ),
+        Index("uq_users_email_normalized", "email_normalized", unique=True),
     )
 
 

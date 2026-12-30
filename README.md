@@ -45,6 +45,9 @@ and platform-admin provisioning of user accounts.
    the retention period. Operator and Teacher roles are available in the account form.
    Student and Parent onboarding requires profile and verified-consent flows and cannot
    be granted from this form.
+   Users can open the My account section to update their email or password; both changes
+   require their current password. Database migrations run automatically when the API
+   container starts.
    The API prevents archiving the last active platform Admin. A user cannot self-archive
    as the last active tenant account or last tenant Operator; a platform Admin can
    archive those tenant accounts through the administration controls.

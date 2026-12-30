@@ -35,6 +35,7 @@ from app.schemas import (
     AdminAccountSummary,
     AdminArchiveSummary,
     ArchiveResponse,
+    ChangePasswordRequest,
     CreateTenantRequest,
     CSRFResponse,
     CurrentUserResponse,
@@ -45,6 +46,7 @@ from app.schemas import (
     ProvisionAccountRequest,
     ProvisionedAccount,
     TenantSummary,
+    UpdateEmailRequest,
 )
 from app.security import (
     as_utc,
@@ -61,8 +63,8 @@ from app.security import (
     record_login_failure,
     require_origin,
     require_permission,
-    set_auth_cookie,
     session_cookie_name,
+    set_auth_cookie,
     user_has_permission,
     validate_preauth_challenge,
     validate_session_csrf,
@@ -308,9 +310,91 @@ def auth_me(
     return CurrentUserResponse(
         user_id=auth.user.id,
         username=auth.user.username,
+        email=auth.user.email,
         platform_roles=sorted(platform_roles),
         memberships=memberships,
     )
+
+
+@app.patch("/api/v1/auth/account/email")
+def update_account_email(
+    payload: UpdateEmailRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    require_csrf(request, db, auth)
+    if not verify_password(payload.current_password, auth.user.password_hash):
+        add_audit_event(
+            db,
+            "account_email_change_failed",
+            "user",
+            actor_user_id=auth.user.id,
+            resource_id=auth.user.id,
+            outcome="failure",
+            reason="current_password_invalid",
+        )
+        db.commit()
+        raise HTTPException(status_code=403, detail="Current password is incorrect")
+
+    email = payload.new_email.strip()
+    normalized_email = email.casefold()
+    try:
+        auth.user.email = email
+        auth.user.email_normalized = normalized_email
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="That email address is already in use") from exc
+    add_audit_event(
+        db,
+        "account_email_changed",
+        "user",
+        actor_user_id=auth.user.id,
+        resource_id=auth.user.id,
+    )
+    db.commit()
+    return {"email": auth.user.email}
+
+
+@app.post("/api/v1/auth/account/password", status_code=204)
+def change_account_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> Response:
+    require_csrf(request, db, auth)
+    if not verify_password(payload.current_password, auth.user.password_hash):
+        add_audit_event(
+            db,
+            "account_password_change_failed",
+            "user",
+            actor_user_id=auth.user.id,
+            resource_id=auth.user.id,
+            outcome="failure",
+            reason="current_password_invalid",
+        )
+        db.commit()
+        raise HTTPException(status_code=403, detail="Current password is incorrect")
+    if verify_password(payload.new_password, auth.user.password_hash):
+        raise HTTPException(status_code=422, detail="Choose a password you have not used before")
+
+    auth.user.password_hash = create_password_hash(payload.new_password)
+    db.query(AuthSession).filter(
+        AuthSession.user_id == auth.user.id,
+        AuthSession.id != auth.session.id,
+        AuthSession.revoked_at.is_(None),
+    ).update({AuthSession.revoked_at: utcnow()}, synchronize_session=False)
+    add_audit_event(
+        db,
+        "account_password_changed",
+        "user",
+        actor_user_id=auth.user.id,
+        resource_id=auth.user.id,
+    )
+    db.commit()
+    return Response(status_code=204)
 
 
 @app.post(
@@ -348,6 +432,8 @@ def provision_account(
     user = User(
         username=username,
         username_normalized=username.casefold(),
+        email=payload.email.strip() if payload.email else None,
+        email_normalized=payload.email.strip().casefold() if payload.email else None,
         password_hash=create_password_hash(payload.password),
         is_active=True,
     )
@@ -399,6 +485,7 @@ def list_admin_accounts(
         AdminAccountSummary(
             user_id=user.id,
             username=user.username,
+            email=user.email,
             is_active=user.is_active,
             archived_at=user.archived_at,
         )
