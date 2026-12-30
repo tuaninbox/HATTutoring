@@ -63,6 +63,20 @@ Required contract: **FastAPI is the session authority and cookie issuer; Next.js
 
 The BFF must not cache authenticated responses, strip required CSRF or `Set-Cookie` headers, or treat its own state as proof of identity. It forwards only an explicit header allowlist and never trusts caller-supplied user, role, or tenant identity headers. FastAPI validates `Origin` against the configured public origin and trusts forwarded network headers only from the known proxy/BFF. No browser route exposes FastAPI directly; CORS is not needed for browser API access.
 
+### Signed-in application shell and Overview
+
+All authenticated pages share the same primary navigation, ordered **Overview**, **Accounts**, **Administration**. These are stable top-level sections for the application; FastAPI remains authoritative for the data and actions each role can access within them.
+
+Overview shows active and archived account totals for each role (Admin, Operator, Teacher, Parent, Student) and the total organizations in the user's authorized scope. Count distinct accounts per role within the selected scope; a multi-role account may appear once under each role. Admin totals span the deployment, Operator totals span assigned organizations, Teacher totals include only Parent/Student accounts in the teacher's tenant, and Parent/Student totals include only the user's own account. Organization totals follow the caller's organization visibility. Archived-role totals use role assignments captured at archive time, so archive records or an associated snapshot must retain those assignments.
+
+The Accounts section uses a server-paginated table with account ID, name, email, roles, organization, and a role-authorized Edit action. It supports server-side filters by account ID/name/email, role, organization, and status. Admins can see all accounts; Operators see accounts in assigned organizations; Teachers see permitted Parent/Student accounts; Parents and Students see their own account in the general table. A New account action is available only when the role can create that account type.
+
+The Administration section uses an organizations table with an Edit action for each organization the caller may administer. Admins see and can edit all organizations and can add an organization. Other roles see only permitted organization information and actions.
+
+Every authenticated page has a top-right clickable signed-in username menu with Settings and Log out. Settings shows the user's own account details and self-service edit controls. Email and password changes require current-password verification. Settings also stores the user's IANA timezone preference (default UTC); timestamps remain stored in UTC and are rendered in that timezone throughout the app.
+
+This shell, table, user-menu, timezone, and role-scoped Overview design are required for all future UI changes. Changes to authenticated pages must retain these behaviors and authorization scopes, and changes to these rules must update this design and its acceptance criteria.
+
 **Approved authentication, session, and recovery decisions:**
 
 1. Use local username/password authentication initially, with Argon2 password hashes. OIDC remains a future extension and identities must map by provider and stable subject, not email. Accounts are provisioned through authorized workflows; self-registration is not assumed.
@@ -116,6 +130,12 @@ The BFF must not cache authenticated responses, strip required CSRF or `Set-Cook
 - Admin and assigned Operator can link a Parent and Student only within the authorized tenant after attesting that guardian contact verification, acceptance, relationship confirmation, and consent were recorded. The link is audited, and it activates the Student role only after the link is recorded; Teachers cannot activate links.
 - Parent cannot read an unlinked child's data or create/access an account for a child whose guardian link is not verified.
 - Student cannot access another student's profile, tests, answers, or results.
+- Every authenticated page displays Overview, Accounts, and Administration in that order; the role-scoped data and controls in each section do not exceed the caller's authorization.
+- Overview shows active and archived account counts by role and total organizations only within the caller's authorized scope; archived-role totals match role assignments recorded when the account was archived.
+- Accounts has a paginated, server-filtered table with account ID, name, email, roles, organization, and scoped edit actions; Admin, Operator, Teacher, Parent, and Student results remain within their authorized scopes.
+- Administration presents an organizations table with edit actions and an Add organization action for Admins.
+- The signed-in username menu appears in the top-right on every authenticated page and includes Settings and Log out; Settings edits the caller's own account and timezone preference.
+- Changing a user's timezone changes rendered date/time values across authenticated pages without changing stored UTC timestamps.
 - OIDC identity resolution uses `(provider, subject)`; changing or matching an email address alone never links accounts.
 - Missing, invalid, expired, wrong-origin, and replayed pre-auth CSRF challenges are rejected. Missing, invalid, or wrong-origin session-bound CSRF tokens are rejected for state-changing requests.
 - `__Host-preauth` and `__Host-session` cookies have the required attributes; session cookies are not exposed in JavaScript, URLs, logs, or persistent browser storage.
@@ -187,7 +207,7 @@ erDiagram
 **Entity notes**
 
 - `Tenant`: organization boundary. Tenant-owned rows carry `tenant_id`; related rows must reference records from the same tenant.
-- `User`: global login identity with a globally unique normalized username, password hash, status, and timestamps. One user may have memberships and different roles in multiple tenants.
+- `User`: global login identity with a globally unique normalized username, password hash, status, IANA timezone preference (default UTC), and timestamps. One user may have memberships and different roles in multiple tenants.
 - `TenantMembership`: user-to-tenant membership and status. Tenant roles are granted through the membership and cannot be inferred from client input.
 - `Role`, `Permission`, `RolePermission`, `TenantRoleGrant`, `PlatformRoleGrant`: explicit permission catalog and role grants. `Admin` is a platform-scoped role; `Operator`, `Teacher`, `Parent`, and `Student` are tenant-scoped. Role changes are audited.
 - `ExternalIdentity`: unique `(provider, subject)` mapping to a user. Email is an attribute, not an external identity key. Account linking requires an authenticated, verified flow.
@@ -204,7 +224,7 @@ erDiagram
 - `HintEvent` / `Explanation`: generated content, sequence/type, answer-attempt context, provider/model metadata, validation status. Store only what product analytics and learning history need.
 - `ProgressRecord` / `MasteryLevel`: topic-level aggregate and state (`Learning`, `Improving`, `Mastered`), supporting trend calculations and adaptive difficulty. Source answers remain the event record.
 - `AuditEvent`: actor, action, resource type/id, timestamp, outcome, reason/correlation ID. Avoid sensitive payloads and secrets.
-- Archive fields or a tenant-scoped archive record track archive time, actor, and purge-after time for accounts and associated content/history. Archived rows are unavailable to normal application operations.
+- Archive fields or a tenant-scoped archive record track archive time, actor, purge-after time, and the account's role assignments at archive time for accounts and associated content/history. Archived rows are unavailable to normal application operations; the saved role snapshot supports authorized archived-account totals in Overview.
 
 **Data design constraints:** use stable opaque IDs; UTC timestamps; foreign keys; globally unique normalized usernames; unique `(provider, subject)` external identities; tenant-scoped role grants; composite foreign keys or equivalent constraints preventing cross-tenant references; indexes for tenant/relationship scoping and student/topic/time queries; soft-archive accounts and associated data during retention; define purge/anonymization behavior before production. `ARCHIVE_RETENTION_DAYS` defaults to 30 and is configurable. Do not create an analytics table containing direct identifiers unless its purpose is approved.
 
@@ -217,11 +237,13 @@ Base path: `/api/v1`. JSON request/response bodies use snake_case. IDs are opaqu
 | `POST /auth/login` | Public, pre-auth CSRF + origin checks, throttled | Requires `__Host-preauth` and `X-CSRF-Token`; `{username,password}`. On success FastAPI returns `Set-Cookie: __Host-session` and a session-bound CSRF token; generic failure response. |
 | `POST /auth/logout` | Authenticated + session-bound CSRF | Revokes current session and returns an expired `__Host-session` cookie. |
 | `GET /auth/me` | Authenticated | Current user ID and active tenant memberships/roles; membership details do not themselves grant access to tenant resources. |
+| `PATCH /auth/account/timezone` | Authenticated + session-bound CSRF | Saves a validated IANA timezone preference for the current user. Timestamp storage remains UTC. |
 | `GET /auth/csrf` | Public pre-auth bootstrap or authenticated bootstrap | Without a session, creates a short-lived one-use pre-auth challenge and returns token plus `Set-Cookie: __Host-preauth`; with a session, returns/rotates a session-bound CSRF token. |
 | `GET /tenants` | Authenticated; Admin may list all, other users only their memberships | Returns tenants the caller is allowed to select. |
 | `POST /tenants` | Admin | Creates a tenant and initial Operator membership; records an audit event. |
 | `PATCH /tenants/{tenant_id}` | Admin | Edits organization name and slug; records an audit event. |
-| `GET /tenants/{tenant_id}/accounts` | Admin; assigned Operator; Teacher in tenant | Returns only accounts allowed by role. Teachers receive only Parent/Student accounts and no email address. |
+| `GET /tenants/{tenant_id}/accounts` | Admin; assigned Operator; Teacher in tenant | Server-paginated and filterable account table with ID, name, email, roles, and organization. Teachers receive only permitted Parent/Student accounts. |
+| `GET /admin/accounts` | Admin | Server-paginated and filterable account table across the deployment, with ID, name, email, roles, organization, and status. |
 | `PATCH /tenants/{tenant_id}/accounts/{user_id}` | Admin; assigned Operator; Teacher for Parent/Student in tenant | Edits the account username within the caller's scope; audits the change. |
 | `POST /tenants/{tenant_id}/guardian-links` | Admin; assigned Operator | Links existing Parent and Student accounts within the tenant after staff attestation of verified guardian contact, acceptance, relationship confirmation, and consent; creates a Student profile if needed and grants the Student role. |
 | `POST /tenants/{tenant_id}/students` | Admin; assigned Operator | Creates the Student login, tenant membership, student profile, guardian link to an existing Parent, and Student role atomically after the same attestation; audits account and link creation. |

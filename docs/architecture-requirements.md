@@ -9,6 +9,18 @@
 - Tailwind CSS
 - shadcn/ui
 
+### Application UI requirements
+
+- Every authenticated page uses the same primary navigation in this order: Overview, Accounts, Administration. All three entries remain present for every signed-in role; a section with no permitted actions shows an access-limited state.
+- Overview shows active and archived account totals by Admin, Operator, Teacher, Parent, and Student role, plus total organizations in the caller's authorized scope.
+- Count distinct accounts per role in scope. A multi-role account may count once under each role. Admin scope is deployment-wide; Operator scope is assigned organizations; Teacher scope includes only Parent/Student accounts in the tenant; Parent/Student scope is their own account. Organization totals follow the same visibility boundary.
+- Archived-role totals use the account's role assignments at archive time. Preserve that role snapshot in archive data or an equivalent audit record.
+- Accounts uses a server-paginated table with account ID, name, email, roles, organization, and a scoped Edit action; ID/name/email, role, organization, and status filters are server-side. Admin sees all accounts, Operator sees assigned-organization accounts, Teacher sees permitted Parent/Student accounts, and Parent/Student see their own account in this table. Show a New account action only to roles allowed to provision that account type.
+- Administration uses an organizations table with a scoped Edit action. Admin sees all organizations and can add an organization; other roles see only organization data and actions their permissions allow.
+- Every authenticated page has a top-right clickable signed-in username menu containing Settings and Log out. Settings exposes the user's own account details and editable preferences; email/password edits require current-password verification.
+- Store a per-user IANA timezone preference (default UTC). Persist timestamps in UTC and render dates/times in the user's selected timezone consistently across pages.
+- New UI work must preserve these navigation, count, and authorization rules. Update the design documents and UI acceptance criteria when changing them.
+
 ### Backend
 
 - Python 3.12+

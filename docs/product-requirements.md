@@ -14,6 +14,36 @@ The primary target audience is primary school students (Year 1 to Year 6). The a
 
 The application must support multiple tenant organizations within a deployment. User accounts may have memberships and different roles in multiple tenants. Tenant membership and resource ownership must be checked for every tenant-scoped action.
 
+## Signed-In Application Shell and Overview
+
+Every authenticated page uses the same primary navigation, in this order: **Overview**, **Accounts**, **Administration**. The navigation remains consistent as the user moves through the application. Role-based authorization determines which data and actions each section can show; having a menu item never grants access by itself.
+
+All three entries remain in the signed-in navigation for every user. A section shows only controls and information permitted for that user's role and tenant scope; when a section has no permitted actions, show a clear access-limited state instead of exposing another role's data.
+
+The Overview presents a concise summary of:
+
+- Active account totals by role: Admin, Operator, Teacher, Parent, and Student.
+- Archived account totals by role.
+- Total organizations in the user's authorized scope.
+
+Counts are calculated from distinct accounts within the selected, authorized scope. An account with more than one role may count once in each applicable role total. Admins see deployment-wide totals; Operators see their assigned organizations; Teachers see only Parent and Student accounts within their tenant; Parents and Students see only their own account totals. Organization totals follow the same tenant visibility rules. Archived-role totals use each account's roles at the time it was archived.
+
+These navigation and Overview rules apply to all future UI work. Any change that adds or changes a signed-in page must preserve this shell and these role-scoped summary rules, and update the design documentation when the rules change.
+
+### Accounts and Administration screens
+
+- **Accounts** displays a paginated table with account ID, name, email, roles, organization, and an Edit action for each account the current user may manage. Filters cover account ID/name/email, role, organization, and account status. Filtering and pagination are server-side and must preserve authorization scope.
+- Admins can list all accounts across the deployment. Operators can list accounts in assigned organizations. Teachers can list Parent and Student accounts in their authorized tenant scope. Parents and Students can see only their own account in the general Accounts table; linked-child account workflows remain relationship-scoped.
+- The Accounts page provides a **New account** action only where the user's role permits account creation. Parent creation and linked-student workflows follow their respective authorization and guardian-consent requirements.
+- **Administration** displays organizations in a table with an Edit action for each organization the user is authorized to administer. Admins can see and edit all organizations and have an **Add organization** action. Other roles see only organization information and actions allowed by their permissions.
+
+### Signed-in user menu and timezone
+
+- The top-right corner of every authenticated page shows the signed-in user's name as a clickable menu trigger. The menu contains **Settings** and **Log out**.
+- Settings shows the user's own account details and self-service edit controls. Email and password changes require current-password verification. Other profile preferences follow their own validation rules.
+- Settings includes a timezone preference selected from supported IANA timezone identifiers. Display dates and times in that timezone across the application. Store timestamps in UTC; changing the preference changes presentation only.
+- Keep the navigation, user menu, settings behavior, and page layout consistent across authenticated pages.
+
 ## User Types
 
 ### Admin
@@ -23,7 +53,7 @@ Capabilities:
 - Manage tenant organizations and accounts across all tenants, including account creation, deactivation, role assignment, and password-reset initiation.
 - Provision Parent accounts into a selected tenant. A Parent role with no verified child link grants no access to student records.
 - Provision a Student account and link it to a selected Parent in one operation after recording guardian verification, acceptance, relationship confirmation, and consent.
-- Link existing Parent and Student accounts across tenants only when both belong to the selected tenant and guardian verification, acceptance, relationship confirmation, and consent are recorded.
+- Link existing Parent and Student accounts within a selected tenant only when both belong to that tenant and guardian verification, acceptance, relationship confirmation, and consent are recorded.
 - Edit organization names and slugs and manage account usernames and tenant role assignments across tenants.
 - Users manage their own email address and password; both changes require current-password verification. Admin account editing does not bypass this owner verification for email or password changes.
 - Support account administration without routine access to students' learning records.

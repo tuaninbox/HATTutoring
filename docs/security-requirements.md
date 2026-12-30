@@ -141,7 +141,7 @@ Access boundaries:
 
 - Admins may manage tenant organizations, accounts, and tenant role assignments across tenants, including initiating password resets, provisioning Parent accounts, and creating/linking Student accounts. They can edit organization names/slugs and account usernames. Email and password changes remain owner-only and require current-password verification. They must not have routine access to students' learning records. Any exceptional support access must be authorized, limited, and audited.
 - Operators may create, update, deactivate, initiate password resets, and link Parent/Student accounts only within their assigned tenant(s); they can create a Student account linked to an existing Parent. They may edit account usernames and permitted tenant roles in those organizations. They cannot grant platform-wide roles, access other tenants, or access learning records solely by virtue of the Operator role.
-- Teachers may create Parent and Student accounts, edit their usernames and permitted tenant roles, and initiate password resets for those accounts within their tenant. They cannot create or activate guardian links. Account lists must include only Parent and Student accounts; teachers cannot view or edit other accounts. They may access educational progress and submitted answers only for students or classes assigned to them, and must not access private family information or unrelated account details.
+- Teachers may create Parent and Student accounts, edit their usernames and permitted tenant roles, and initiate password resets for those accounts within their tenant. They cannot create or activate guardian links. The account table may show ID, name, email, roles, and organization only for Parent/Student accounts within the teacher's authorized tenant scope; teachers cannot view or edit other accounts. They may access educational progress and submitted answers only for students or classes assigned to them, and must not access unrelated account details.
 - Parents may access educational information only for their own linked child or children.
 - Parents may create or access a student account only for their own verified, linked child or children.
 - A Parent account may be provisioned before any child link exists. The Parent role alone grants no student-record access; each child access still requires a verified, accepted, consented link.
@@ -149,6 +149,8 @@ Access boundaries:
 - Parents and Students may edit only their own account. Email and password changes require current-password verification; they cannot list or manage other accounts or tenant roles.
 
 Every tenant-owned record must be scoped to one tenant. FastAPI must verify the user's active tenant membership and resource relationship on every request; never trust a tenant ID, role, or user ID supplied by the client as authorization. Enforce these boundaries in server-side data access; do not rely on client-side hiding or filtering. Audit tenant creation, account lifecycle changes, role changes, password-reset initiation, and exceptional support access.
+
+Account list filtering and pagination must be applied after authorization scope is established. Filters on account ID, name, email, role, organization, or status must not reveal whether an out-of-scope account exists or allow cross-tenant inference.
 
 Permission identifiers and scope:
 
