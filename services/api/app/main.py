@@ -1742,25 +1742,67 @@ def restore_archive(
     require_csrf(request, db, auth)
     require_permission(db, auth.user.id, "manage_account_all")
     archive = db.get(AccountArchive, archive_id)
-    now = utcnow()
-    if archive is None or archive.restored_at is not None or archive.purged_at is not None:
+    if archive is None or archive.user_id is None:
         raise HTTPException(status_code=404, detail="Restorable archive not found")
-    if archive.user_id is None or as_utc(archive.purge_after) <= now:
+    return restore_archived_user(db, archive.user_id, auth.user.id, archive)
+
+
+@app.post("/api/v1/admin/users/{user_id}/restore", status_code=204)
+def restore_user_as_admin(
+    user_id: UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> Response:
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "manage_account_all")
+    return restore_archived_user(db, user_id, auth.user.id)
+
+
+@app.post("/api/v1/tenants/{tenant_id}/users/{user_id}/restore", status_code=204)
+def restore_tenant_user(
+    tenant_id: str,
+    user_id: UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> Response:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    if not user_has_tenant_permission(db, auth.user.id, tenant_uuid, "manage_account_tenant"):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "account_restore_not_permitted")
+    memberships = db.scalars(select(TenantMembership).where(TenantMembership.user_id == user_id)).all()
+    if not memberships or any(membership.tenant_id != tenant_uuid for membership in memberships):
+        raise HTTPException(status_code=404, detail="Account not found in this organization")
+    return restore_archived_user(db, user_id, auth.user.id)
+
+
+def restore_archived_user(
+    db: Session, user_id: UUID, actor_user_id: UUID, archive: AccountArchive | None = None
+) -> Response:
+    now = utcnow()
+    if archive is None:
+        archive = db.scalar(
+            select(AccountArchive)
+            .where(
+                AccountArchive.user_id == user_id,
+                AccountArchive.restored_at.is_(None),
+                AccountArchive.purged_at.is_(None),
+            )
+            .order_by(AccountArchive.archived_at.desc())
+        )
+    if archive is None or archive.user_id != user_id or archive.restored_at is not None or archive.purged_at is not None:
+        raise HTTPException(status_code=404, detail="Restorable archive not found")
+    if as_utc(archive.purge_after) <= now:
         raise HTTPException(status_code=410, detail="Archive retention period has expired")
-    user = db.get(User, archive.user_id)
-    if user is None:
+    user = db.get(User, user_id)
+    if user is None or user.archived_at is None:
         raise HTTPException(status_code=410, detail="Archived account is unavailable")
     user.is_active = True
     user.archived_at = None
     user.purge_after = None
     archive.restored_at = now
-    add_audit_event(
-        db,
-        "account_restored",
-        "account_archive",
-        actor_user_id=auth.user.id,
-        resource_id=archive.id,
-    )
+    add_audit_event(db, "account_restored", "account_archive", actor_user_id=actor_user_id, resource_id=archive.id)
     db.commit()
     return Response(status_code=204)
 

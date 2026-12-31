@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = {
@@ -24,6 +25,7 @@ type AccountColumnKey = "username" | "first_name" | "last_name" | "email" | "rol
 type AccountSortOrder = "asc" | "desc";
 type Overview = { active_accounts_by_role: Record<string, number>; archived_accounts_by_role: Record<string, number>; organization_total: number };
 type ApiError = { error?: { message?: string }; detail?: string };
+type ConfirmRequest = { title: string; message: string; confirmLabel: string; danger?: boolean; onConfirm: () => void };
 
 const ACCOUNT_COLUMNS: { key: AccountColumnKey; label: string }[] = [
   { key: "username", label: "Username" },
@@ -108,6 +110,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [newUsername, setNewUsername] = useState("");
@@ -635,40 +638,18 @@ export default function Home() {
     }
   }
 
-  async function archiveAccount(account: AdminAccount) {
-    if (!window.confirm(`Archive ${account.username}? Their active sessions will be revoked.`)) return;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const response = await fetch(`/api/v1/admin/users/${account.user_id}/archive`, {
-        method: "POST",
-        headers: { "X-CSRF-Token": csrfToken }
-      });
-      if (!response.ok) throw new Error(await readError(response));
-      setNotice(`Account “${account.username}” archived.`);
-      await reloadAdminData();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Account archive failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function manageAccountArchive(account: AccountRow, action: "archive" | "delete") {
-    const verb = action === "archive" ? "Archive" : "Permanently delete";
-    if (!window.confirm(`${verb} ${account.username}?${action === "delete" ? " This cannot be undone." : " Their active sessions will be revoked."}`)) return;
+  async function executeAccountArchive(account: AccountRow, action: "archive" | "restore" | "delete") {
     setBusy(true); setError(""); setNotice("");
     try {
       const base = isAdmin
         ? `/api/v1/admin/users/${account.user_id}`
         : `/api/v1/tenants/${membershipTenantId}/users/${account.user_id}`;
-      const response = await fetch(action === "archive" ? `${base}/archive` : base, {
-        method: action === "archive" ? "POST" : "DELETE",
+      const response = await fetch(action === "delete" ? base : `${base}/${action}`, {
+        method: action === "delete" ? "DELETE" : "POST",
         headers: { "X-CSRF-Token": csrfToken }
       });
       if (!response.ok) throw new Error(await readError(response));
-      setNotice(`Account “${account.username}” ${action === "archive" ? "archived" : "deleted"}.`);
+      setNotice(`Account “${account.username}” ${action === "archive" ? "archived" : action === "restore" ? "unarchived" : "deleted"}.`);
       if (membershipTenantId === "all") await reloadAdminData();
       else if (isAdmin) { await reloadAdminData(); await reloadTenantAccounts(); }
       else await reloadTenantAccounts();
@@ -677,27 +658,16 @@ export default function Home() {
     } finally { setBusy(false); }
   }
 
-  async function restoreArchive(archive: AdminArchive) {
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const response = await fetch(`/api/v1/admin/archives/${archive.archive_id}/restore`, {
-        method: "POST",
-        headers: { "X-CSRF-Token": csrfToken }
-      });
-      if (!response.ok) throw new Error(await readError(response));
-      setNotice(`Account “${archive.username ?? "unknown"}” restored.`);
-      await reloadAdminData();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Account restore failed.");
-    } finally {
-      setBusy(false);
-    }
+  function manageAccountArchive(account: AccountRow, action: "archive" | "restore" | "delete") {
+    const dialog = action === "archive"
+      ? { title: "Archive account?", message: `Archive ${account.username}? Their active sessions will be revoked.`, confirmLabel: "Archive account", danger: true }
+      : action === "restore"
+        ? { title: "Unarchive account?", message: `Restore ${account.username} so the account can be used again?`, confirmLabel: "Unarchive account", danger: false }
+        : { title: "Delete account permanently?", message: `Permanently delete ${account.username}? This cannot be undone.`, confirmLabel: "Delete permanently", danger: true };
+    setConfirmRequest({ ...dialog, onConfirm: () => { setConfirmRequest(null); void executeAccountArchive(account, action); } });
   }
 
-  async function archiveOwnAccount() {
-    if (!window.confirm("Archive your account? You will be signed out and an administrator must restore it.")) return;
+  async function executeArchiveOwnAccount() {
     setBusy(true);
     setError("");
     setNotice("");
@@ -716,6 +686,16 @@ export default function Home() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function archiveOwnAccount() {
+    setConfirmRequest({
+      title: "Archive your account?",
+      message: "You will be signed out. An administrator must restore your account before you can sign in again.",
+      confirmLabel: "Archive my account",
+      danger: true,
+      onConfirm: () => { setConfirmRequest(null); void executeArchiveOwnAccount(); }
+    });
   }
 
   return (
@@ -914,7 +894,10 @@ export default function Home() {
                           {ACCOUNT_COLUMNS.filter((column) => visibleAccountColumns[column.key]).map((column) => <td key={column.key}>{column.key === "username" ? account.username : column.key === "first_name" ? account.first_name : column.key === "last_name" ? account.last_name : column.key === "email" ? account.email ?? "—" : column.key === "roles" ? account.role_codes.length ? account.role_codes.join(", ") : "No role" : column.key === "organization" ? account.organization_name : column.key === "linked_accounts" ? account.linked_accounts.length ? account.linked_accounts.join(", ") : "—" : <AccountStatusIcon archivedAt={account.archived_at} isActive={account.is_active} />}</td>)}
                           <td className="account-row-actions">
                             {account.is_active && canArchiveOrDeleteAccounts && <button type="button" className="table-icon-link account-action-danger" aria-label={`Archive ${account.username}`} title={`Archive ${account.username}`} disabled={busy} onClick={() => void manageAccountArchive(account, "archive")}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M3.5 6h13v10.5h-13zM2.5 3.5h15V6h-15zM7.5 9.5h5" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /></svg></button>}
-                            {account.archived_at && canArchiveOrDeleteAccounts && <button type="button" className="table-icon-link account-action-danger" aria-label={`Delete ${account.username}`} title={`Permanently delete ${account.username}`} disabled={busy} onClick={() => void manageAccountArchive(account, "delete")}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M3.5 5h13M8 5V3.5h4V5m-6.5 0 .7 11.5h7.6L14.5 5M8 8v5m4-5v5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg></button>}
+                            {account.archived_at && canArchiveOrDeleteAccounts && <>
+                              <button type="button" className="table-icon-link" aria-label={`Unarchive ${account.username}`} title={`Unarchive ${account.username}`} disabled={busy} onClick={() => void manageAccountArchive(account, "restore")}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 9a6.5 6.5 0 1 1 .7 4.2M4 4.5V9h4.5M10 6.5v3.8l2.4 1.4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+                              <button type="button" className="table-icon-link account-action-danger" aria-label={`Delete ${account.username}`} title={`Permanently delete ${account.username}`} disabled={busy} onClick={() => void manageAccountArchive(account, "delete")}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M3.5 5h13M8 5V3.5h4V5m-6.5 0 .7 11.5h7.6L14.5 5M8 8v5m4-5v5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+                            </>}
                             {account.is_active && <AccountEditLink userId={account.user_id} username={account.username} tenantId={membershipTenantId} />}
                           </td>
                         </tr>
@@ -997,6 +980,7 @@ export default function Home() {
       {error && <p className="feedback feedback-error" role="alert">{error}</p>}
       {notice && !error && <p className="feedback feedback-success" role="status">{notice}</p>}
       <footer>AI Tutor <span>•</span> Secure account access</footer>
+      <ConfirmDialog open={Boolean(confirmRequest)} title={confirmRequest?.title ?? "Confirm action"} message={confirmRequest?.message ?? ""} confirmLabel={confirmRequest?.confirmLabel} danger={confirmRequest?.danger} busy={busy} onCancel={() => setConfirmRequest(null)} onConfirm={() => confirmRequest?.onConfirm()} />
     </main>
   );
 }

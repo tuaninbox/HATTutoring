@@ -47,7 +47,7 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .button-wide { width: 100%; margin-top: 7px; }
 .welcome { padding: 50px 0 28px; }
 .welcome h1 { font-size: clamp(35px, 5vw, 50px); margin-bottom: 8px; }
-.welcome h1.edit-account-title { font-size: clamp(31px, calc(5vw - 4px), 46px); }
+.welcome h1.edit-account-title { font-size: clamp(28px, calc(5vw - 7px), 43px); }
 .welcome .muted { margin: 0; }
 .panel + .panel { margin-top: 20px; }
 .section-heading h2 { margin-bottom: 0; }
@@ -148,6 +148,13 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .feedback { position: fixed; bottom: 18px; right: 20px; max-width: min(440px, calc(100vw - 40px)); border: 1px solid var(--line); border-radius: 10px; padding: 13px 17px; background: white; box-shadow: 0 8px 30px rgba(24, 43, 39, .1); font-size: 19px; }
 .feedback-error { border-color: #efc2bd; color: #9f2f24; }
 .feedback-success { color: var(--green-dark); }
+.dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px; background: rgba(13, 27, 22, .48); backdrop-filter: blur(4px); }
+.confirm-dialog { width: min(440px, 100%); padding: 26px; border: 1px solid rgba(255,255,255,.65); border-radius: 18px; background: #fff; box-shadow: 0 24px 70px rgba(12, 29, 22, .24); animation: confirm-dialog-in .16s ease-out; }
+.confirm-dialog-mark { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 13px; color: var(--green-dark); background: #e9f4ed; font-size: 22px; font-weight: 800; }
+.confirm-dialog h2 { margin: 16px 0 8px; color: var(--ink); font-size: 23px; letter-spacing: -.35px; }
+.confirm-dialog p { margin: 0; color: var(--muted); font-size: 16px; line-height: 1.55; }
+.confirm-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+@keyframes confirm-dialog-in { from { opacity: 0; transform: translateY(7px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .status-panel { margin-top: 80px; color: var(--muted); }
 footer { color: #84918b; text-align: center; font-size: 15px; padding: 38px 0 24px; }
 footer span { padding: 0 7px; color: #b8c5be; }

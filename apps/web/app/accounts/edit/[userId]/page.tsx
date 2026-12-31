@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import { ConfirmDialog } from "../../../ConfirmDialog";
 
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; platform_roles: string[]; memberships: Membership[] };
@@ -10,6 +11,7 @@ type TenantAccount = { user_id: string; username: string; first_name: string; la
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
 type ApiError = { error?: { message?: string }; detail?: string };
 type LinkedStudentAccount = { link_id: string; user_id: string; username: string };
+type ConfirmRequest = { title: string; message: string; confirmLabel: string; onConfirm: () => void };
 
 async function readError(response: Response): Promise<string> {
   try {
@@ -43,6 +45,7 @@ export default function EditAccountPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
@@ -174,8 +177,7 @@ export default function EditAccountPage() {
     }
   }
 
-  async function unlinkStudent(linked: LinkedStudentAccount) {
-    if (!window.confirm(`Unlink ${linked.username} from this Parent account?`)) return;
+  async function executeUnlinkStudent(linked: LinkedStudentAccount) {
     setBusy(true); setError(""); setNotice("");
     try {
       const response = await fetch(`/api/v1/tenants/${tenantId}/guardian-links/${linked.link_id}`, {
@@ -197,6 +199,15 @@ export default function EditAccountPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not unlink student account.");
     } finally { setBusy(false); }
+  }
+
+  function unlinkStudent(linked: LinkedStudentAccount) {
+    setConfirmRequest({
+      title: "Unlink student?",
+      message: `Remove ${linked.username} from this Parent account? The Student role will remain unchanged.`,
+      confirmLabel: "Unlink student",
+      onConfirm: () => { setConfirmRequest(null); void executeUnlinkStudent(linked); }
+    });
   }
 
   async function logout() {
@@ -285,6 +296,7 @@ export default function EditAccountPage() {
           </form>
         </>
       ) : null}
+      <ConfirmDialog open={Boolean(confirmRequest)} title={confirmRequest?.title ?? "Confirm action"} message={confirmRequest?.message ?? ""} confirmLabel={confirmRequest?.confirmLabel} danger busy={busy} onCancel={() => setConfirmRequest(null)} onConfirm={() => confirmRequest?.onConfirm()} />
     </main>
   );
 }
