@@ -7,7 +7,7 @@ type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = { user_id: string; username: string; platform_roles: string[]; memberships: Membership[] };
 type Tenant = { id: string; name: string; slug: string };
 type TenantAccount = { user_id: string; username: string; email: string | null; role_codes: string[]; is_active: boolean };
-type AdminAccount = { user_id: string; username: string; email: string | null; is_active: boolean; archived_at: string | null };
+type AdminAccount = { user_id: string; username: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[] };
 type ApiError = { error?: { message?: string }; detail?: string };
 
 async function readError(response: Response): Promise<string> {
@@ -57,7 +57,7 @@ export default function EditAccountPage() {
   const isTenantAccount = tenantId !== "";
   const tenantAccount = isTenantAccount ? account as TenantAccount | null : null;
   const globalAccount = !isTenantAccount ? account as AdminAccount | null : null;
-  const canLinkStudent = Boolean(isTenantAccount && tenantAccount?.role_codes.includes("parent") && (isAdmin || isOperator));
+  const canLinkStudent = Boolean(isTenantAccount && roleCodes.includes("parent") && (isAdmin || isOperator));
   const studentCandidates = tenantAccounts.filter((item) =>
     item.user_id !== userId && !item.role_codes.some((role) => ["operator", "teacher", "parent"].includes(role))
   );
@@ -149,7 +149,7 @@ export default function EditAccountPage() {
     }
   }
 
-  async function saveUsername(event: FormEvent<HTMLFormElement>) {
+  async function saveAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!account) return;
     setBusy(true);
@@ -159,67 +159,37 @@ export default function EditAccountPage() {
       const path = isTenantAccount
         ? `/api/v1/tenants/${tenantId}/accounts/${userId}`
         : `/api/v1/admin/accounts/${userId}`;
-      const response = await fetch(path, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ username })
-      });
-      if (!response.ok) throw new Error(await readError(response));
-      setNotice("Account name updated.");
-      setAccount({ ...account, username } as TenantAccount | AdminAccount);
+      if (username !== account.username) {
+        const response = await fetch(path, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+          body: JSON.stringify({ username })
+        });
+        if (!response.ok) throw new Error(await readError(response));
+      }
+      if (tenantAccount && canEditRoles && roleCodes.join(",") !== tenantAccount.role_codes.join(",")) {
+        const response = await fetch(`/api/v1/tenants/${tenantId}/memberships`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+          body: JSON.stringify({ user_id: userId, role_codes: roleCodes })
+        });
+        if (!response.ok) throw new Error(await readError(response));
+      }
+      if (tenantAccount && studentUserId) {
+        const response = await fetch(`/api/v1/tenants/${tenantId}/guardian-links`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+          body: JSON.stringify({ parent_user_id: userId, student_user_id: studentUserId, consent_version: consentVersion, guardian_verification_attested: guardianAttested })
+        });
+        if (!response.ok) throw new Error(await readError(response));
+        setGuardianAttested(false);
+        setStudentUserId("");
+      }
+      setNotice("Account details saved.");
+      setAccount({ ...account, username, ...(tenantAccount ? { role_codes: roleCodes } : {}) } as TenantAccount | AdminAccount);
       if (globalEditMode) setGlobalAccountDetails((current) => current ? { ...current, username } : current);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Account update failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function saveTenantRoles(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!tenantAccount || !roleCodes.length) return;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const response = await fetch(`/api/v1/tenants/${tenantId}/memberships`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ user_id: userId, role_codes: roleCodes })
-      });
-      if (!response.ok) throw new Error(await readError(response));
-      setNotice("Tenant roles updated.");
-      setAccount({ ...tenantAccount, role_codes: roleCodes });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Tenant role update failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function linkStudent(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!tenantAccount || !studentUserId || !guardianAttested) return;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const response = await fetch(`/api/v1/tenants/${tenantId}/guardian-links`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({
-          parent_user_id: userId,
-          student_user_id: studentUserId,
-          consent_version: consentVersion,
-          guardian_verification_attested: guardianAttested
-        })
-      });
-      if (!response.ok) throw new Error(await readError(response));
-      setGuardianAttested(false);
-      setStudentUserId("");
-      setNotice("The student account is linked to this parent account.");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not link the student account.");
     } finally {
       setBusy(false);
     }
@@ -269,66 +239,44 @@ export default function EditAccountPage() {
           </section>
           {error && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="feedback feedback-success" role="status">{notice}</p>}
-          {globalEditMode && isAdmin && <section className="panel">
-            <div className="section-heading"><div><p className="eyebrow">Organization access</p><h2>Tenant roles</h2></div></div>
-            <label className="standalone-label">Organization
-              <select value={selectedTenantId} onChange={(event) => void selectTenantForRoles(event.target.value)}>
-                <option value="">Choose organization to manage roles</option>
-                {tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}
-              </select>
-            </label>
-            <p className="muted">Select an organization where this account has membership to edit its tenant roles.</p>
-          </section>}
-          <section className="panel">
+          <form className="panel form-grid admin-form" onSubmit={saveAccount}>
             <div className="section-heading"><div><p className="eyebrow">Account details</p><h2>{account.username}</h2></div></div>
             <dl className="account-detail-list">
               <div><dt>Account ID</dt><dd className="id-cell">{account.user_id}</dd></div>
               <div><dt>Email</dt><dd>{account.email ?? "Not set"}</dd></div>
-              {tenantAccount && <><div><dt>Organization</dt><dd>{tenantName || "—"}</dd></div><div><dt>Status</dt><dd>{tenantAccount.is_active ? "Active" : "Inactive"}</dd></div></>}
-              {globalAccount && <div><dt>Status</dt><dd>{globalAccount.archived_at ? "Archived" : globalAccount.is_active ? "Active" : "Inactive"}</dd></div>}
+              <div><dt>Status</dt><dd>{"archived_at" in account && account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</dd></div>
+              {tenantAccount && <><div><dt>Organization</dt><dd>{tenantName || "—"}</dd></div><div><dt>Tenant roles</dt><dd>{tenantAccount.role_codes.join(", ") || "No tenant roles"}</dd></div></>}
+              {globalAccount && <><div><dt>Platform roles</dt><dd>{globalAccount.platform_roles.length ? globalAccount.platform_roles.join(", ") : "No platform roles"}</dd></div><div><dt>Organization memberships</dt><dd>{globalAccount.memberships.length ? globalAccount.memberships.map((membership) => `${membership.tenant_name} (${membership.roles.join(", ") || "No tenant roles"})`).join("; ") : "No organization memberships"}</dd></div></>}
             </dl>
             <p className="scope-note">Email and password changes are available to the account holder in Settings and require current-password verification.</p>
-            <form className="form-grid admin-form" onSubmit={saveUsername}>
-              <label>Name
-                <input required minLength={3} maxLength={80} disabled={!account.is_active || (isTenantAccount ? !canEditUsername : !isAdmin)} value={username} onChange={(event) => setUsername(event.target.value)} />
-              </label>
-              <div className="form-actions"><button className="button" type="submit" disabled={busy || !account.is_active || (isTenantAccount ? !canEditUsername : !isAdmin)}>{busy ? "Saving…" : "Save name"}</button></div>
-            </form>
-          </section>
-          {tenantAccount && canEditRoles && (
-            <section className="panel">
-              <div className="section-heading"><div><p className="eyebrow">Access</p><h2>Tenant roles</h2></div></div>
-              <p className="muted form-intro">Role changes are checked against the account's profile and guardian consent requirements.</p>
-              <form className="form-grid admin-form" onSubmit={saveTenantRoles}>
-                <fieldset className="role-fieldset"><legend>Allowed roles</legend>
-                  {availableRoles.map((role) => <label className="check-label" key={role}>
-                    <input type="checkbox" checked={roleCodes.includes(role)} onChange={(event) => setRoleCodes((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} />
-                    <span>{role[0].toUpperCase() + role.slice(1)}</span>
-                  </label>)}
-                </fieldset>
-                <div className="form-actions"><button className="button" type="submit" disabled={busy || !roleCodes.length}>{busy ? "Saving…" : "Save roles"}</button></div>
-              </form>
-              {!isAdmin && !isOperator && <p className="scope-note">Teachers can manage Parent and Student accounts only. Guardian linking is available to authorized administrators and operators.</p>}
-            </section>
-          )}
-          {tenantAccount && isOperator && tenantAccount.role_codes.includes("operator") && <section className="panel"><p className="scope-note">Operators cannot change another Operator account's tenant roles.</p></section>}
-          {canLinkStudent && (
-            <section className="panel">
-              <div className="section-heading"><div><p className="eyebrow">Parent account</p><h2>Link a student account</h2></div></div>
-              <p className="muted form-intro">Choose an existing eligible account and record guardian verification, acceptance, relationship confirmation, and consent.</p>
-              {studentCandidates.length ? <form className="form-grid admin-form" onSubmit={linkStudent}>
-                <label>Student account
-                  <select required value={studentUserId} onChange={(event) => setStudentUserId(event.target.value)}>
-                    <option value="">Choose student account</option>
-                    {studentCandidates.map((candidate) => <option key={candidate.user_id} value={candidate.user_id}>{candidate.username}{candidate.role_codes.includes("student") ? " · Student" : " · not yet a Student"}</option>)}
-                  </select>
-                </label>
+            {globalEditMode && isAdmin && <label>Organization membership to edit
+              <select value={selectedTenantId} onChange={(event) => void selectTenantForRoles(event.target.value)}>
+                <option value="">Choose an organization</option>
+                {tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}
+              </select>
+              <small>Select an organization where this account has membership to view and edit its tenant roles.</small>
+            </label>}
+            <label>Name
+              <input required minLength={3} maxLength={80} disabled={!account.is_active || (isTenantAccount ? !canEditUsername : !isAdmin)} value={username} onChange={(event) => setUsername(event.target.value)} />
+            </label>
+            {tenantAccount && canEditRoles && <fieldset className="role-fieldset"><legend>Tenant roles</legend>
+              {availableRoles.map((role) => <label className="check-label" key={role}>
+                <input type="checkbox" checked={roleCodes.includes(role)} onChange={(event) => setRoleCodes((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} />
+                <span>{role[0].toUpperCase() + role.slice(1)}</span>
+              </label>)}
+            </fieldset>}
+            {tenantAccount && isOperator && tenantAccount.role_codes.includes("operator") && <p className="scope-note">Operators cannot change another Operator account's tenant roles.</p>}
+            {canLinkStudent && <div className="form-grid">
+              <div><p className="eyebrow">Parent account</p><h3>Link a student account</h3><p className="muted">Record guardian verification, acceptance, relationship confirmation, and consent.</p></div>
+              {studentCandidates.length ? <>
+                <label>Student account<select required value={studentUserId} onChange={(event) => setStudentUserId(event.target.value)}><option value="">Choose student account</option>{studentCandidates.map((candidate) => <option key={candidate.user_id} value={candidate.user_id}>{candidate.username}{candidate.role_codes.includes("student") ? " · Student" : " · not yet a Student"}</option>)}</select></label>
                 <label>Consent version<input required maxLength={64} value={consentVersion} onChange={(event) => setConsentVersion(event.target.value)} /></label>
                 <label className="check-label guardian-attestation"><input type="checkbox" checked={guardianAttested} onChange={(event) => setGuardianAttested(event.target.checked)} /><span>I verified the guardian contact, recorded acceptance and relationship confirmation, and recorded consent for this version.</span></label>
-                <div className="form-actions"><button className="button" type="submit" disabled={busy || !studentUserId || !guardianAttested}>{busy ? "Linking…" : "Link student account"}</button></div>
-              </form> : <p className="empty">There are no eligible student accounts in this organization.</p>}
-            </section>
-          )}
+              </> : <p className="empty">There are no eligible student accounts in this organization.</p>}
+            </div>}
+            {!isAdmin && !isOperator && tenantAccount && <p className="scope-note">Teachers can manage Parent and Student accounts only. Guardian linking is available to authorized administrators and operators.</p>}
+            <div className="form-actions"><button className="button" type="submit" disabled={busy || !account.is_active || (isTenantAccount ? !canEditUsername && !canEditRoles && !canLinkStudent : !isAdmin) || (canLinkStudent && studentUserId !== "" && !guardianAttested)}>{busy ? "Saving…" : "Save account"}</button></div>
+          </form>
           <div className="account-create-action"><a className="button button-quiet" href="/?section=accounts">Back to Accounts</a></div>
         </>
       ) : null}

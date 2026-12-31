@@ -90,12 +90,20 @@ class ProvisionedAccount(BaseModel):
     tenant_roles: list[str]
 
 
+class MembershipSummary(BaseModel):
+    tenant_id: UUID
+    tenant_name: str
+    roles: list[str]
+
+
 class AdminAccountSummary(BaseModel):
     user_id: UUID
     username: str
     email: str | None = None
     is_active: bool
     archived_at: datetime | None
+    platform_roles: list[str] = Field(default_factory=list)
+    memberships: list[MembershipSummary] = Field(default_factory=list)
 
 
 class AdminArchiveSummary(BaseModel):
@@ -229,12 +237,6 @@ class ProvisionTenantAccountRequest(BaseModel):
         if len(values) != len(set(values)):
             raise ValueError("Duplicate roles are not allowed")
         return values
-
-
-class MembershipSummary(BaseModel):
-    tenant_id: UUID
-    tenant_name: str
-    roles: list[str]
 
 
 class CurrentUserResponse(BaseModel):

@@ -602,16 +602,36 @@ def list_admin_accounts(
 ) -> list[AdminAccountSummary]:
     require_permission(db, auth.user.id, "manage_account_all")
     users = db.scalars(select(User).order_by(User.username_normalized)).all()
-    return [
-        AdminAccountSummary(
-            user_id=user.id,
-            username=user.username,
-            email=user.email,
-            is_active=user.is_active,
-            archived_at=user.archived_at,
+    summaries: list[AdminAccountSummary] = []
+    for target in users:
+        platform_roles = db.scalars(
+            select(Role.code)
+            .join(PlatformRoleGrant, PlatformRoleGrant.role_id == Role.id)
+            .where(PlatformRoleGrant.user_id == target.id, Role.scope == "platform")
         )
-        for user in users
-    ]
+        membership_rows = db.execute(
+            select(TenantMembership, Tenant)
+            .join(Tenant, Tenant.id == TenantMembership.tenant_id)
+            .where(TenantMembership.user_id == target.id, TenantMembership.status == "active", Tenant.is_active.is_(True))
+        ).all()
+        memberships = [
+            MembershipSummary(
+                tenant_id=tenant.id,
+                tenant_name=tenant.name,
+                roles=sorted(get_tenant_role_codes(db, target.id, tenant.id)),
+            )
+            for _, tenant in membership_rows
+        ]
+        summaries.append(AdminAccountSummary(
+            user_id=target.id,
+            username=target.username,
+            email=target.email,
+            is_active=target.is_active,
+            archived_at=target.archived_at,
+            platform_roles=sorted(platform_roles),
+            memberships=memberships,
+        ))
+    return summaries
 
 
 @app.patch("/api/v1/admin/accounts/{user_id}", response_model=AdminAccountSummary)

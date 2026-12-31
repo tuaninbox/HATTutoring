@@ -12,7 +12,7 @@ type CurrentUser = {
   memberships: Membership[];
 };
 type Tenant = { id: string; name: string; slug: string };
-type AdminAccount = { user_id: string; username: string; email: string | null; is_active: boolean; archived_at: string | null };
+type AdminAccount = { user_id: string; username: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[] };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
 type Section = "overview" | "accounts" | "administration" | "settings";
 type TenantAccount = { user_id: string; username: string; email: string | null; role_codes: string[]; is_active: boolean };
@@ -76,6 +76,7 @@ export default function Home() {
   const [tenantRoles, setTenantRoles] = useState<string[]>([]);
   const [tenantName, setTenantName] = useState("");
   const [tenantSlug, setTenantSlug] = useState("");
+  const [addTenantOpen, setAddTenantOpen] = useState(false);
   const [membershipTenantId, setMembershipTenantId] = useState("");
   const [linkParentUserId, setLinkParentUserId] = useState("");
   const [linkStudentUserId, setLinkStudentUserId] = useState("");
@@ -437,6 +438,7 @@ export default function Home() {
       const tenant = (await response.json()) as Tenant;
       setTenantName("");
       setTenantSlug("");
+      setAddTenantOpen(false);
       setTenantId(tenant.id);
       setEditTenantId(tenant.id);
       setEditTenantName(tenant.name);
@@ -832,6 +834,21 @@ export default function Home() {
                   <div className="pagination-bar"><span>{accountTable.total} accounts</span><div><button type="button" className="button button-quiet button-small" disabled={accountOffset === 0} onClick={() => setAccountOffset((offset) => Math.max(0, offset - 20))}>Previous</button><span>Page {Math.floor(accountOffset / 20) + 1} of {Math.max(1, Math.ceil(accountTable.total / 20))}</span><button type="button" className="button button-quiet button-small" disabled={accountOffset + 20 >= accountTable.total} onClick={() => setAccountOffset((offset) => offset + 20)}>Next</button></div></div>
                 </>
               )}
+              {isAdmin && <>
+                <div className="settings-divider" />
+                <div className="section-heading"><div><p className="eyebrow">Deployment-wide access</p><h3>All accounts</h3></div></div>
+                <p className="muted form-intro">Admin access includes platform accounts and accounts outside the selected organization.</p>
+                {accounts.length ? <div className="table-scroll"><table className="data-table">
+                  <thead><tr><th>Account ID</th><th>Name</th><th>Email</th><th>Platform roles</th><th>Organizations</th><th>Status</th><th>Action</th></tr></thead>
+                  <tbody>{accounts.map((account) => <tr key={account.user_id}>
+                    <td className="id-cell">{account.user_id}</td><td>{account.username}</td><td>{account.email ?? "—"}</td>
+                    <td>{account.platform_roles.length ? account.platform_roles.join(", ") : "—"}</td>
+                    <td>{account.memberships.map((membership) => membership.tenant_name).join(", ") || "—"}</td>
+                    <td>{account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</td>
+                    <td>{account.is_active && <a className="button button-quiet button-small" href={`/accounts/edit/${account.user_id}`}>Edit</a>}</td>
+                  </tr>)}</tbody>
+                </table></div> : <p className="empty">No accounts found.</p>}
+              </>}
             </section>
           )}
 
@@ -847,7 +864,7 @@ export default function Home() {
           {isAdmin && section === "administration" && (
             <>
               <section className="panel">
-                <div className="section-heading"><div><p className="eyebrow">Administration</p><h2>Organizations</h2></div><button className="button" type="button" onClick={() => document.getElementById("new-organization-form")?.scrollIntoView({ behavior: "smooth", block: "center" })}>Add organization</button></div>
+                <div className="section-heading"><div><p className="eyebrow">Administration</p><h2>Organizations</h2></div><button className="button" type="button" aria-expanded={addTenantOpen} aria-controls="new-organization-form" onClick={() => setAddTenantOpen((open) => !open)}>{addTenantOpen ? "Close add organization" : "Add organization"}</button></div>
                 <p className="muted form-intro">Manage all organizations in this deployment.</p>
                 <div className="table-scroll">
                   <table className="data-table">
@@ -863,7 +880,7 @@ export default function Home() {
                   </table>
                 </div>
                 {tenants.length === 0 && <p className="empty">No tenants exist yet. Create one before assigning accounts.</p>}
-                <form id="new-organization-form" className="form-grid admin-form" onSubmit={handleCreateTenant}>
+                {addTenantOpen && <form id="new-organization-form" className="form-grid admin-form" onSubmit={handleCreateTenant}>
                   <h3 className="subheading form-actions">Add new organization</h3>
                   <label>Tenant name
                     <input required maxLength={160} value={tenantName} onChange={(event) => {
@@ -877,7 +894,7 @@ export default function Home() {
                     <small>Lowercase letters, numbers, and single hyphens.</small>
                   </label>
                   <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Create tenant"}</button></div>
-                </form>
+                </form>}
               </section>
 
             </>
