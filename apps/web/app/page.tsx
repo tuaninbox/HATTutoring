@@ -6,16 +6,18 @@ type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = {
   user_id: string;
   username: string;
+  first_name: string;
+  last_name: string;
   email: string | null;
   timezone: string;
   platform_roles: string[];
   memberships: Membership[];
 };
 type Tenant = { id: string; name: string; slug: string };
-type AdminAccount = { user_id: string; username: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[] };
+type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[] };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
 type Section = "overview" | "accounts" | "administration" | "settings";
-type TenantAccount = { user_id: string; username: string; email: string | null; role_codes: string[]; is_active: boolean };
+type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; is_active: boolean };
 type TenantAccountTable = { items: TenantAccount[]; total: number; offset: number; limit: number };
 type Overview = { active_accounts_by_role: Record<string, number>; archived_accounts_by_role: Record<string, number>; organization_total: number };
 type ApiError = { error?: { message?: string }; detail?: string };
@@ -70,6 +72,8 @@ export default function Home() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [newUsername, setNewUsername] = useState("");
+  const [newFirstName, setNewFirstName] = useState("");
+  const [newLastName, setNewLastName] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newPasswordConfirm, setNewPasswordConfirm] = useState("");
@@ -79,15 +83,9 @@ export default function Home() {
   const [tenantSlug, setTenantSlug] = useState("");
   const [addTenantOpen, setAddTenantOpen] = useState(false);
   const [membershipTenantId, setMembershipTenantId] = useState("");
-  const [linkParentUserId, setLinkParentUserId] = useState("");
-  const [linkStudentUserId, setLinkStudentUserId] = useState("");
-  const [linkConsentVersion, setLinkConsentVersion] = useState("guardian-consent-v1");
-  const [guardianVerificationAttested, setGuardianVerificationAttested] = useState(false);
-  const [studentUsername, setStudentUsername] = useState("");
-  const [studentEmail, setStudentEmail] = useState("");
-  const [studentPassword, setStudentPassword] = useState("");
-  const [studentYearLevel, setStudentYearLevel] = useState("");
   const [tenantNewUsername, setTenantNewUsername] = useState("");
+  const [tenantNewFirstName, setTenantNewFirstName] = useState("");
+  const [tenantNewLastName, setTenantNewLastName] = useState("");
   const [tenantNewEmail, setTenantNewEmail] = useState("");
   const [tenantNewPassword, setTenantNewPassword] = useState("");
   const [tenantNewPasswordConfirm, setTenantNewPasswordConfirm] = useState("");
@@ -97,6 +95,8 @@ export default function Home() {
   const [editTenantName, setEditTenantName] = useState("");
   const [editTenantSlug, setEditTenantSlug] = useState("");
   const [emailDraft, setEmailDraft] = useState("");
+  const [profileFirstName, setProfileFirstName] = useState("");
+  const [profileLastName, setProfileLastName] = useState("");
   const [emailCurrentPassword, setEmailCurrentPassword] = useState("");
   const [passwordCurrentPassword, setPasswordCurrentPassword] = useState("");
   const [newAccountPassword, setNewAccountPassword] = useState("");
@@ -111,7 +111,7 @@ export default function Home() {
     .filter((account) => {
       const roles = [...account.platform_roles, ...account.memberships.flatMap((membership) => membership.roles)];
       const query = accountSearch.trim().toLowerCase();
-      if (query && ![account.user_id, account.username, account.email ?? ""].some((value) => value.toLowerCase().includes(query))) return false;
+      if (query && ![account.user_id, account.username, account.first_name, account.last_name, account.email ?? ""].some((value) => value.toLowerCase().includes(query))) return false;
       if (accountRoleFilter && !roles.includes(accountRoleFilter)) return false;
       if (accountStatusFilter === "active" && !account.is_active) return false;
       if (accountStatusFilter === "archived" && account.is_active) return false;
@@ -120,6 +120,8 @@ export default function Home() {
     .map((account) => ({
       user_id: account.user_id,
       username: account.username,
+      first_name: account.first_name,
+      last_name: account.last_name,
       email: account.email,
       role_codes: [...account.platform_roles, ...account.memberships.flatMap((membership) => membership.roles)],
       organization_name: account.memberships.map((membership) => membership.tenant_name).join(", ") || "—",
@@ -147,6 +149,8 @@ export default function Home() {
         if (requestedSection && ["overview", "accounts", "administration", "settings"].includes(requestedSection)) setSection(requestedSection);
         setUser(current);
         setEmailDraft(current?.email ?? "");
+        setProfileFirstName(current?.first_name ?? "");
+        setProfileLastName(current?.last_name ?? "");
         setTimezoneDraft(current?.timezone ?? "UTC");
         const token = await getCsrfToken();
         if (active) setCsrfToken(token);
@@ -397,6 +401,28 @@ export default function Home() {
     }
   }
 
+  async function handleUpdateProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/v1/auth/account/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ first_name: profileFirstName, last_name: profileLastName })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const updated = await response.json() as { first_name: string; last_name: string };
+      setUser((current) => current ? { ...current, ...updated } : current);
+      setNotice("Account name updated.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Account name update failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleChangePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (newAccountPassword !== confirmAccountPassword) {
@@ -410,7 +436,7 @@ export default function Home() {
       const response = await fetch("/api/v1/auth/account/password", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ current_password: passwordCurrentPassword, new_password: newAccountPassword })
+        body: JSON.stringify({ current_password: passwordCurrentPassword, new_password: newAccountPassword, password_confirmation: confirmAccountPassword })
       });
       if (!response.ok) throw new Error(await readError(response));
       setPasswordCurrentPassword("");
@@ -439,8 +465,11 @@ export default function Home() {
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
         body: JSON.stringify({
           username: newUsername,
+          first_name: newFirstName,
+          last_name: newLastName,
           ...(newEmail.trim() ? { email: newEmail.trim() } : {}),
           password: newPassword,
+          password_confirmation: newPasswordConfirm,
           ...(tenantId ? { tenant_id: tenantId } : {}),
           tenant_roles: tenantRoles
         })
@@ -448,6 +477,8 @@ export default function Home() {
       if (!response.ok) throw new Error(await readError(response));
       const account = (await response.json()) as { username: string; tenant_roles: string[] };
       setNewUsername("");
+      setNewFirstName("");
+      setNewLastName("");
       setNewEmail("");
       setNewPassword("");
       setNewPasswordConfirm("");
@@ -534,11 +565,13 @@ export default function Home() {
       const response = await fetch(`/api/v1/tenants/${membershipTenantId}/accounts`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ username: tenantNewUsername, email: tenantNewEmail || null, password: tenantNewPassword, tenant_roles: tenantNewRoles })
+        body: JSON.stringify({ username: tenantNewUsername, first_name: tenantNewFirstName, last_name: tenantNewLastName, email: tenantNewEmail || null, password: tenantNewPassword, password_confirmation: tenantNewPasswordConfirm, tenant_roles: tenantNewRoles })
       });
       if (!response.ok) throw new Error(await readError(response));
       const account = await response.json() as { username: string };
       setTenantNewUsername("");
+      setTenantNewFirstName("");
+      setTenantNewLastName("");
       setTenantNewEmail("");
       setTenantNewPassword("");
       setTenantNewPasswordConfirm("");
@@ -547,76 +580,6 @@ export default function Home() {
       await reloadTenantAccounts();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Account creation failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleGuardianLink(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!membershipTenantId || !linkParentUserId || !linkStudentUserId || !guardianVerificationAttested) {
-      setError("Choose both accounts and confirm the guardian verification and consent attestation.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const response = await fetch(`/api/v1/tenants/${membershipTenantId}/guardian-links`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({
-          parent_user_id: linkParentUserId,
-          student_user_id: linkStudentUserId,
-          consent_version: linkConsentVersion,
-          guardian_verification_attested: guardianVerificationAttested
-        })
-      });
-      if (!response.ok) throw new Error(await readError(response));
-      setGuardianVerificationAttested(false);
-      setNotice("Parent and student linked. Student access is now enabled.");
-      await reloadTenantAccounts();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not link the parent and student accounts.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleProvisionLinkedStudent(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!membershipTenantId || !linkParentUserId || !guardianVerificationAttested) {
-      setError("Choose a Parent and confirm the guardian verification and consent attestation.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const response = await fetch(`/api/v1/tenants/${membershipTenantId}/students`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({
-          username: studentUsername,
-          email: studentEmail || null,
-          password: studentPassword,
-          year_level: studentYearLevel ? Number(studentYearLevel) : null,
-          parent_user_id: linkParentUserId,
-          consent_version: linkConsentVersion,
-          guardian_verification_attested: guardianVerificationAttested
-        })
-      });
-      if (!response.ok) throw new Error(await readError(response));
-      const created = await response.json() as { username: string };
-      setStudentUsername("");
-      setStudentEmail("");
-      setStudentPassword("");
-      setStudentYearLevel("");
-      setGuardianVerificationAttested(false);
-      setNotice(`Student account “${created.username}” created and linked.`);
-      await reloadTenantAccounts();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Student account creation failed.");
     } finally {
       setBusy(false);
     }
@@ -745,7 +708,12 @@ export default function Home() {
 
           <section className="panel account-settings" hidden={section !== "settings"}>
             <div className="section-heading"><div><p className="eyebrow">Settings</p><h2>Your account</h2></div></div>
-            <dl className="account-detail-list"><div><dt>Account ID</dt><dd>{user.user_id}</dd></div><div><dt>Name</dt><dd>{user.username}</dd></div><div><dt>Timezone</dt><dd>{user.timezone}</dd></div></dl>
+            <dl className="account-detail-list"><div><dt>Account ID</dt><dd>{user.user_id}</dd></div><div><dt>Username</dt><dd>{user.username}</dd></div><div><dt>Timezone</dt><dd>{user.timezone}</dd></div></dl>
+            <form className="form-grid admin-form" onSubmit={handleUpdateProfile}>
+              <label>First name<input required maxLength={80} value={profileFirstName} onChange={(event) => setProfileFirstName(event.target.value)} /></label>
+              <label>Last name<input required maxLength={80} value={profileLastName} onChange={(event) => setProfileLastName(event.target.value)} /></label>
+              <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Save name"}</button></div>
+            </form>
             <div className="settings-divider" />
             <div className="section-heading"><div><p className="eyebrow">Account details</p><h2>Email address</h2></div></div>
             <p className="muted form-intro">Confirm your current password before changing your email.</p>
@@ -818,22 +786,26 @@ export default function Home() {
               {isAdmin && tenantCreateOpen && (
                 <form className="form-grid admin-form account-create-form" onSubmit={handleProvision}>
                   <label>Username<input required minLength={3} maxLength={80} value={newUsername} onChange={(event) => setNewUsername(event.target.value)} /></label>
+                  <label>First name<input required maxLength={80} value={newFirstName} onChange={(event) => setNewFirstName(event.target.value)} /></label>
+                  <label>Last name<input required maxLength={80} value={newLastName} onChange={(event) => setNewLastName(event.target.value)} /></label>
                   <label>Email <span className="optional">optional</span><input type="email" maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label>
                   <label>Initial password<input required type="password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
                   <label>Confirm initial password<input required type="password" minLength={12} maxLength={128} value={newPasswordConfirm} onChange={(event) => setNewPasswordConfirm(event.target.value)} /></label>
                   <label>Organization<select value={tenantId} onChange={(event) => { setTenantId(event.target.value); if (!event.target.value) setTenantRoles([]); }}><option value="">No organization</option>{tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}</select></label>
-                  <fieldset className="role-fieldset" disabled={!tenantId}><legend>Organization roles</legend>{(["operator", "teacher", "parent"] as const).map((role) => <label className="check-label" key={role}><input type="checkbox" checked={tenantRoles.includes(role)} onChange={(event) => setTenantRoles((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}</fieldset>
+                  <fieldset className="role-fieldset" disabled={!tenantId}><legend>Organization role</legend>{(["operator", "teacher", "parent"] as const).map((role) => <label className="check-label" key={role}><input type="radio" name="new-account-role" checked={tenantRoles[0] === role} onChange={() => setTenantRoles([role])} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}</fieldset>
                   <div className="form-actions"><button type="submit" className="button" disabled={busy}>{busy ? "Working…" : "Create account"}</button></div>
                 </form>
               )}
               {!isAdmin && tenantCreateOpen && membershipTenantId && (
                 <form className="form-grid admin-form account-create-form" onSubmit={handleCreateTenantAccount}>
                   <label>Username<input required minLength={3} maxLength={80} value={tenantNewUsername} onChange={(event) => setTenantNewUsername(event.target.value)} /></label>
+                  <label>First name<input required maxLength={80} value={tenantNewFirstName} onChange={(event) => setTenantNewFirstName(event.target.value)} /></label>
+                  <label>Last name<input required maxLength={80} value={tenantNewLastName} onChange={(event) => setTenantNewLastName(event.target.value)} /></label>
                   <label>Email <span className="optional">optional</span><input type="email" maxLength={254} value={tenantNewEmail} onChange={(event) => setTenantNewEmail(event.target.value)} /></label>
                   <label>Initial password<input required type="password" minLength={12} maxLength={128} value={tenantNewPassword} onChange={(event) => setTenantNewPassword(event.target.value)} /></label>
                   <label>Confirm initial password<input required type="password" minLength={12} maxLength={128} value={tenantNewPasswordConfirm} onChange={(event) => setTenantNewPasswordConfirm(event.target.value)} /></label>
-                  <fieldset className="role-fieldset"><legend>Permitted roles</legend>
-                    {(selectedTenantRoles.includes("operator") ? ["teacher", "parent"] : ["parent"]).map((role) => <label className="check-label" key={role}><input type="checkbox" checked={tenantNewRoles.includes(role)} onChange={(event) => setTenantNewRoles((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}
+                  <fieldset className="role-fieldset"><legend>Account role</legend>
+                    {(selectedTenantRoles.includes("operator") ? ["teacher", "parent"] : ["parent"]).map((role) => <label className="check-label" key={role}><input type="radio" name="tenant-new-account-role" checked={tenantNewRoles[0] === role} onChange={() => setTenantNewRoles([role])} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}
                   </fieldset>
                   <div className="form-actions"><button type="submit" className="button" disabled={busy || !tenantNewRoles.length}>{busy ? "Working…" : "Create account"}</button></div>
                 </form>
@@ -841,7 +813,7 @@ export default function Home() {
               {membershipTenantId && (
                 <div className="account-filters">
                   <label>Search accounts
-                    <input placeholder="ID, name, or email" value={accountSearch} onChange={(event) => { setAccountSearch(event.target.value); setAccountOffset(0); }} />
+                    <input placeholder="Username, name, email, or ID" value={accountSearch} onChange={(event) => { setAccountSearch(event.target.value); setAccountOffset(0); }} />
                   </label>
                   <label>Filter by role
                     <select value={accountRoleFilter} onChange={(event) => { setAccountRoleFilter(event.target.value); setAccountOffset(0); }}>
@@ -862,11 +834,12 @@ export default function Home() {
                 <>
                   <div className="table-scroll">
                     <table className="data-table">
-                      <thead><tr><th>Account ID</th><th>Name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Status</th><th>Action</th></tr></thead>
+                      <thead><tr><th>Username</th><th>First name</th><th>Last name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Status</th><th>Action</th></tr></thead>
                       <tbody>{visibleAccountRows.map((account) => (
                         <tr key={account.user_id}>
-                          <td className="id-cell">{account.user_id}</td>
                           <td>{account.username}</td>
+                          <td>{account.first_name}</td>
+                          <td>{account.last_name}</td>
                           <td>{account.email ?? "—"}</td>
                           <td>{account.role_codes.length ? account.role_codes.join(", ") : "No tenant role"}</td>
                           <td>{account.organization_name}</td>
@@ -885,8 +858,8 @@ export default function Home() {
           {!canManageAccounts && section === "accounts" && (
             <section className="panel">
               <div className="section-heading"><div><p className="eyebrow">Accounts</p><h2>Your account</h2></div></div>
-              <div className="table-scroll"><table className="data-table"><thead><tr><th>Account ID</th><th>Name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Action</th></tr></thead><tbody><tr>
-                <td className="id-cell">{user.user_id}</td><td>{user.username}</td><td>{user.email ?? "—"}</td><td>{[...user.platform_roles, ...user.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role"}</td><td>{user.memberships.map((membership) => membership.tenant_name).join(", ") || "—"}</td><td><button type="button" className="button button-quiet button-small" onClick={() => setSection("settings")}>Edit</button></td>
+              <div className="table-scroll"><table className="data-table"><thead><tr><th>Username</th><th>First name</th><th>Last name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Action</th></tr></thead><tbody><tr>
+                <td>{user.username}</td><td>{user.first_name}</td><td>{user.last_name}</td><td>{user.email ?? "—"}</td><td>{[...user.platform_roles, ...user.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role"}</td><td>{user.memberships.map((membership) => membership.tenant_name).join(", ") || "—"}</td><td><button type="button" className="button button-quiet button-small" onClick={() => setSection("settings")}>Edit</button></td>
               </tr></tbody></table></div>
             </section>
           )}

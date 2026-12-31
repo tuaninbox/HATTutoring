@@ -30,10 +30,10 @@ These navigation and Overview rules apply to all future UI work. Any change that
 
 ### Accounts and Administration screens
 
-- **Accounts** provides one scoped account table with an organization selector, account ID, name, email, roles, organization, status, and one Edit action per account. Search, role, and status filters and pagination preserve authorization scope. Admins can select **All organizations** to include platform Admin accounts and accounts without tenant memberships, or select one organization. Operators see assigned organizations; Teachers see only permitted Parent/Student accounts. Parent and Student self-service remains in Settings.
+- **Accounts** provides one scoped account table with an organization selector, username, first name, last name, email, role, organization, status, and one Edit action per account. Do not show account IDs in the table. Search, role, and status filters and pagination preserve authorization scope. Admins can select **All organizations** to include platform Admin accounts and accounts without tenant memberships, or select one organization. Operators see assigned organizations; Teachers see only permitted Parent/Student accounts. Parent and Student self-service remains in Settings.
 - Authorized staff use **New account** in Accounts to provision accounts. Every password-setting form asks for the password twice and rejects a mismatch. The Accounts page does not show **Create a linked Student account** or **Link existing accounts** sections. Account rows use a dedicated Edit page that shows all visible details and renders editable controls only for fields the caller may change. Admins and Operators can link an existing Student from an eligible Parent account's edit form only after recording guardian verification, acceptance, relationship confirmation, and consent. Teachers can manage permitted Parent/Student accounts but cannot create or activate guardian links.
 - Administration contains the organizations table and an Admin-only **Add organization** action that reveals the add form. Each organization row has an Edit action that opens name and slug fields in that row, with Save and Cancel actions. Administration has no account provisioning, separate organization edit form, account management, or archived account sections.
-- Account rows contain no inline edit form or separate account-to-edit selector. Clicking **Edit** opens one form showing all details the caller may view and editable controls only for fields they may change. Non-editable details are shown as read-only text, not disabled inputs. Admins editing a deployment-wide account can select any organization where it has a membership. Staff may edit usernames and permitted tenant roles there. Staff cannot change another user's email or password; those remain owner-managed in Settings and require current-password verification. Any form that sets or changes a password must include a confirmation field and reject mismatched values.
+- Accounts have username, first name, last name, email, password, status, and tenant role fields. Each tenant membership has one tenant role at a time. Account creation and password changes require a matching confirmation value. Account rows contain no inline edit form or separate account-to-edit selector. Clicking **Edit** opens one form showing all details the caller may view and editable controls only for fields they may change. Non-editable details are shown as read-only text, not disabled inputs. Admins editing a deployment-wide account can select any organization where it has a membership. Admins and Operators may edit email and set passwords for accounts in their authorized scope. Teachers may edit usernames, names, and permitted tenant roles for Parent/Student accounts, but may not edit email or password. Account holders retain email/password changes for their own account in Settings, with current-password verification.
 - Editing a Parent account includes **Link student account** controls in the same form for Admins and Operators. It lists eligible accounts in the same organization and records the required guardian attestation before linking. The account list and linking options remain tenant-scoped.
 - **Administration** displays organizations in a table with an Edit action for each organization the user is authorized to administer. Admins can see and edit all organizations and have an **Add organization** action. Other roles see only organization information and actions allowed by their permissions.
 - Buttons across the application use a consistent size reduced by 10% from the current design system values.
@@ -56,7 +56,9 @@ Capabilities:
 - Provision a Student account and link it to a selected Parent in one operation after recording guardian verification, acceptance, relationship confirmation, and consent.
 - Link existing Parent and Student accounts within a selected tenant only when both belong to that tenant and guardian verification, acceptance, relationship confirmation, and consent are recorded.
 - Edit organization names and slugs and manage account usernames and tenant role assignments across tenants.
-- Users manage their own email address and password; both changes require current-password verification. Admin account editing does not bypass this owner verification for email or password changes.
+- Manage account first and last names and email/password credentials across tenants. Password changes require confirmation and revoke the target's other sessions.
+- Each tenant membership has exactly one tenant role. Selecting or setting a role replaces the prior role; API requests with more than one role are rejected. Platform roles remain separate from tenant roles.
+- Account owners may still update their own email/password in Settings after current-password verification. Admin and Operator managed-account edits may set email/password for accounts in their authorized scope; Teachers cannot.
 - Support account administration without routine access to students' learning records.
 
 Any exceptional access to learning records for support must be authorized, limited to what is needed, and audited.
@@ -68,7 +70,7 @@ Capabilities within assigned tenant(s) only:
 - Create, update, and deactivate user accounts.
 - Link an existing Parent account and Student account within an assigned organization after recording guardian contact verification, acceptance, relationship confirmation, and consent.
 - Create and link a Student account to an existing Parent account in one operation within an assigned organization after recording guardian contact verification, acceptance, relationship confirmation, and consent.
-- View and edit accounts only within assigned tenant(s), including account usernames and tenant role assignments allowed by policy.
+- View and edit accounts only within assigned tenant(s), including account usernames, first/last names, email/password credentials, and tenant role assignments allowed by policy. Password changes require confirmation and revoke the target's other sessions.
 - Manage tenant-scoped roles and initiate password resets.
 - Cannot manage accounts or roles in other tenants or assign platform-wide Admin/Operator roles.
 
@@ -78,6 +80,7 @@ Capabilities:
 
 - Log in
 - View and edit only Parent and Student accounts in the teacher's tenant; do not list or expose other accounts.
+- Edit usernames and first/last names for permitted accounts; cannot edit managed account email/password.
 - Change a Parent or Student tenant role only when the tenant's student-profile and verified-consent constraints pass.
 - Create Parent and Student accounts within their tenant.
 - Parent accounts may be provisioned before a child link exists; access to student data remains unavailable until the guardian link is verified and consented. Student activation remains gated on that workflow.

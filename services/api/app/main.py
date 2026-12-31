@@ -53,6 +53,7 @@ from app.schemas import (
     TenantAccountTablePage,
     TenantSummary,
     UpdateEmailRequest,
+    UpdateAccountProfileRequest,
     UpdateManagedAccountRequest,
     UpdateTenantRequest,
     UpdateTimezoneRequest,
@@ -319,11 +320,34 @@ def auth_me(
     return CurrentUserResponse(
         user_id=auth.user.id,
         username=auth.user.username,
+        first_name=auth.user.first_name,
+        last_name=auth.user.last_name,
         email=auth.user.email,
         timezone=auth.user.timezone,
         platform_roles=sorted(platform_roles),
         memberships=memberships,
     )
+
+
+@app.patch("/api/v1/auth/account/profile")
+def update_account_profile(
+    payload: UpdateAccountProfileRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    require_csrf(request, db, auth)
+    auth.user.first_name = payload.first_name
+    auth.user.last_name = payload.last_name
+    add_audit_event(
+        db,
+        "account_profile_changed",
+        "user",
+        actor_user_id=auth.user.id,
+        resource_id=auth.user.id,
+    )
+    db.commit()
+    return {"first_name": auth.user.first_name, "last_name": auth.user.last_name}
 
 
 @app.get("/api/v1/overview", response_model=OverviewResponse)
@@ -553,6 +577,8 @@ def provision_account(
     user = User(
         username=username,
         username_normalized=username.casefold(),
+        first_name=payload.first_name,
+        last_name=payload.last_name,
         email=payload.email.strip() if payload.email else None,
         email_normalized=payload.email.strip().casefold() if payload.email else None,
         password_hash=create_password_hash(payload.password),
@@ -585,11 +611,13 @@ def provision_account(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Username already exists") from exc
+        raise HTTPException(status_code=409, detail="Username or email already exists") from exc
 
     return ProvisionedAccount(
         user_id=user.id,
         username=user.username,
+        first_name=user.first_name,
+        last_name=user.last_name,
         tenant_id=tenant.id if tenant else None,
         tenant_roles=sorted(role.code for role in roles),
     )
@@ -625,6 +653,8 @@ def list_admin_accounts(
         summaries.append(AdminAccountSummary(
             user_id=target.id,
             username=target.username,
+            first_name=target.first_name,
+            last_name=target.last_name,
             email=target.email,
             is_active=target.is_active,
             archived_at=target.archived_at,
@@ -647,13 +677,23 @@ def update_admin_account(
     target = db.get(User, user_id)
     if target is None or not target.is_active or target.archived_at is not None:
         raise HTTPException(status_code=404, detail="Active account not found")
+    old_email = target.email
     target.username = payload.username.strip()
     target.username_normalized = payload.username.strip().casefold()
+    target.first_name = payload.first_name
+    target.last_name = payload.last_name
+    if "email" in payload.model_fields_set:
+        email = payload.email.strip() if payload.email else None
+        target.email = email
+        target.email_normalized = email.casefold() if email else None
+    if payload.new_password is not None:
+        target.password_hash = create_password_hash(payload.new_password)
+        revoke_user_sessions(db, target.id, except_session_id=auth.session.id)
     try:
         db.flush()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Username already exists") from exc
+        raise HTTPException(status_code=409, detail="Username or email already exists") from exc
     add_audit_event(
         db,
         "account_updated",
@@ -661,14 +701,12 @@ def update_admin_account(
         actor_user_id=auth.user.id,
         resource_id=target.id,
     )
+    if "email" in payload.model_fields_set and old_email != target.email:
+        add_audit_event(db, "managed_account_email_changed", "user", actor_user_id=auth.user.id, resource_id=target.id)
+    if payload.new_password is not None:
+        add_audit_event(db, "managed_account_password_changed", "user", actor_user_id=auth.user.id, resource_id=target.id)
     db.commit()
-    return AdminAccountSummary(
-        user_id=target.id,
-        username=target.username,
-        email=target.email,
-        is_active=target.is_active,
-        archived_at=target.archived_at,
-    )
+    return next(item for item in list_admin_accounts(auth, db) if item.user_id == target.id)
 
 
 @app.get("/api/v1/tenants", response_model=list[TenantSummary])
@@ -800,6 +838,8 @@ def list_tenant_accounts(
             TenantAccountSummary(
                 user_id=target.id,
                 username=target.username,
+                first_name=target.first_name,
+                last_name=target.last_name,
                 email=target.email,
                 role_codes=sorted(role_codes),
                 is_active=target.is_active,
@@ -856,6 +896,8 @@ def tenant_account_table(
                 TenantAccountSummary(
                     user_id=target.id,
                     username=target.username,
+                    first_name=target.first_name,
+                    last_name=target.last_name,
                     email=target.email,
                     role_codes=sorted(target_roles),
                     is_active=False,
@@ -872,6 +914,8 @@ def tenant_account_table(
             for account in accounts
             if query in str(account.user_id).casefold()
             or query in account.username.casefold()
+            or query in account.first_name.casefold()
+            or query in account.last_name.casefold()
             or (account.email is not None and query in account.email.casefold())
         ]
     if role_code:
@@ -924,6 +968,8 @@ def provision_tenant_account(
     account = User(
         username=username,
         username_normalized=username.casefold(),
+        first_name=payload.first_name,
+        last_name=payload.last_name,
         email=payload.email.strip() if payload.email else None,
         email_normalized=payload.email.strip().casefold() if payload.email else None,
         password_hash=create_password_hash(payload.password),
@@ -959,6 +1005,8 @@ def provision_tenant_account(
     return ProvisionedAccount(
         user_id=account.id,
         username=account.username,
+        first_name=account.first_name,
+        last_name=account.last_name,
         tenant_id=tenant_uuid,
         tenant_roles=sorted(payload.tenant_roles),
     )
@@ -1010,13 +1058,26 @@ def update_tenant_account(
     ):
         deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "teacher_account_scope_denied")
 
+    if ("email" in payload.model_fields_set or payload.new_password is not None) and not (is_admin or is_operator):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "account_credential_update_not_permitted")
+
+    old_email = target.email
     target.username = payload.username.strip()
     target.username_normalized = payload.username.strip().casefold()
+    target.first_name = payload.first_name
+    target.last_name = payload.last_name
+    if "email" in payload.model_fields_set:
+        email = payload.email.strip() if payload.email else None
+        target.email = email
+        target.email_normalized = email.casefold() if email else None
+    if payload.new_password is not None:
+        target.password_hash = create_password_hash(payload.new_password)
+        revoke_user_sessions(db, target.id, except_session_id=auth.session.id if target.id == auth.user.id else None)
     try:
         db.flush()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Username already exists") from exc
+        raise HTTPException(status_code=409, detail="Username or email already exists") from exc
     add_audit_event(
         db,
         "tenant_account_updated",
@@ -1025,10 +1086,16 @@ def update_tenant_account(
         tenant_id=tenant_uuid,
         resource_id=target.id,
     )
+    if "email" in payload.model_fields_set and old_email != target.email:
+        add_audit_event(db, "managed_account_email_changed", "user", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=target.id)
+    if payload.new_password is not None:
+        add_audit_event(db, "managed_account_password_changed", "user", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=target.id)
     db.commit()
     return TenantAccountSummary(
         user_id=target.id,
         username=target.username,
+        first_name=target.first_name,
+        last_name=target.last_name,
         email=target.email,
         role_codes=sorted(target_roles),
         is_active=target.is_active,
@@ -1213,6 +1280,8 @@ def provision_linked_student(
     student = User(
         username=username,
         username_normalized=username.casefold(),
+        first_name=payload.first_name,
+        last_name=payload.last_name,
         email=payload.email.strip() if payload.email else None,
         email_normalized=payload.email.strip().casefold() if payload.email else None,
         password_hash=create_password_hash(payload.password),
@@ -1283,6 +1352,8 @@ def provision_linked_student(
     return ProvisionedAccount(
         user_id=student.id,
         username=student.username,
+        first_name=student.first_name,
+        last_name=student.last_name,
         tenant_id=tenant_uuid,
         tenant_roles=["student"],
     )
@@ -1756,12 +1827,18 @@ def reject_account_archive(
 
 
 def revoke_user_sessions(
-    db: Session, user_id: UUID, revoked_at: datetime | None = None
+    db: Session,
+    user_id: UUID,
+    revoked_at: datetime | None = None,
+    except_session_id: UUID | None = None,
 ) -> None:
-    db.query(AuthSession).filter(
+    query = db.query(AuthSession).filter(
         AuthSession.user_id == user_id,
         AuthSession.revoked_at.is_(None),
-    ).update(
+    )
+    if except_session_id is not None:
+        query = query.filter(AuthSession.id != except_session_id)
+    query.update(
         {AuthSession.revoked_at: revoked_at or utcnow()},
         synchronize_session=False,
     )

@@ -39,6 +39,8 @@ class User(Base):
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     username: Mapped[str] = mapped_column(String(80), nullable=False)
     username_normalized: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    first_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    last_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     email: Mapped[str | None] = mapped_column(String(254))
     email_normalized: Mapped[str | None] = mapped_column(String(254))
     timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")

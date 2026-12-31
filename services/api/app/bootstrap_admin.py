@@ -14,15 +14,17 @@ from app.security import create_password_hash
 def main() -> int:
     username = os.environ.get("BOOTSTRAP_ADMIN_USERNAME") or input("Admin username: ")
     username = username.strip()
+    first_name = os.environ.get("BOOTSTRAP_ADMIN_FIRST_NAME") or input("Admin first name: ")
+    last_name = os.environ.get("BOOTSTRAP_ADMIN_LAST_NAME") or input("Admin last name: ")
     password = os.environ.get("BOOTSTRAP_ADMIN_PASSWORD") or getpass("Admin password: ")
     if "BOOTSTRAP_ADMIN_PASSWORD" not in os.environ:
         confirmation = getpass("Confirm admin password: ")
         if password != confirmation:
             print("Passwords do not match.", file=sys.stderr)
             return 2
-    if not 3 <= len(username) <= 80 or len(password) < 12:
+    if not 3 <= len(username) <= 80 or not first_name.strip() or not last_name.strip() or len(password) < 12:
         print(
-            "Use a 3-80 character username and a password of at least 12 characters.",
+            "Use a 3-80 character username, non-empty first and last names, and a password of at least 12 characters.",
             file=sys.stderr,
         )
         return 2
@@ -54,6 +56,8 @@ def main() -> int:
         user = User(
             username=username,
             username_normalized=normalized_username,
+            first_name=first_name.strip(),
+            last_name=last_name.strip(),
             password_hash=create_password_hash(password),
             is_active=True,
         )
