@@ -54,8 +54,8 @@ export default function EditAccountPage() {
   const isTenantAccount = tenantId !== "";
   const tenantAccount = isTenantAccount ? account as TenantAccount | null : null;
   const globalAccount = !isTenantAccount ? account as AdminAccount | null : null;
-  const isParentAccount = tenantAccount?.role_codes.includes("parent") ?? globalAccount?.memberships.some((membership) => membership.roles.includes("parent")) ?? false;
-  const linkedStudents = account?.linked_accounts.flatMap((linked) => linked.startsWith("Student:") ? linked.slice("Student:".length).split(",").map((name) => name.trim()).filter(Boolean) : []) ?? [];
+  const isStudentAccount = tenantAccount?.role_codes.includes("student") ?? globalAccount?.memberships.some((membership) => membership.roles.includes("student")) ?? false;
+  const linkedParents = account?.linked_accounts.flatMap((linked) => linked.startsWith("Guardian:") ? linked.slice("Guardian:".length).split(",").map((name) => name.trim()).filter(Boolean) : []) ?? [];
   const canEditNameField = Boolean(account?.is_active && (isTenantAccount ? canEditUsername : isAdmin));
   const canLinkStudent = Boolean(isTenantAccount && tenantAccount?.role_codes.includes("parent") && (isAdmin || isOperator));
   const studentCandidates = tenantAccounts.filter((item) =>
@@ -246,11 +246,11 @@ export default function EditAccountPage() {
           <form className="panel form-grid admin-form" onSubmit={saveAccount}>
             <div className="section-heading"><div><h2>{account.username}</h2></div></div>
             <dl className="account-detail-list">
-              <div><dt>Account ID</dt><dd className="id-cell">{account.user_id}</dd></div>
               <div><dt>Status</dt><dd>{"archived_at" in account && account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</dd></div>
               {tenantAccount && <div><dt>Organization</dt><dd>{tenantName || "No membership in organization"}</dd></div>}
-              {globalAccount && <><div><dt>Role</dt><dd>{[...globalAccount.platform_roles, ...globalAccount.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role"}</dd></div><div><dt>Organization</dt><dd>{globalAccount.memberships.map((membership) => membership.tenant_name).join(", ") || "No membership in organization"}</dd></div></>}
-              {isParentAccount && <div><dt>Linked students</dt><dd>{linkedStudents.length ? linkedStudents.join(", ") : "No linked students"}</dd></div>}
+              {globalAccount && <div><dt>Organization</dt><dd>{globalAccount.memberships.map((membership) => membership.tenant_name).join(", ") || "No membership in organization"}</dd></div>}
+              <div><dt>Role</dt><dd>{tenantAccount ? tenantAccount.role_codes.join(", ") || "No role" : globalAccount ? [...globalAccount.platform_roles, ...globalAccount.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role" : "No role"}</dd></div>
+              {isStudentAccount && <div><dt>Parents or guardians</dt><dd>{linkedParents.length ? linkedParents.join(", ") : "No linked parents or guardians"}</dd></div>}
             </dl>
             {canEditCredentials && <p className="scope-note">Administrators and Operators may update the email address and set a new password for accounts in their authorized scope.</p>}
             {!canEditCredentials && <p className="scope-note">Email and password changes are restricted to the account holder in Settings.</p>}
@@ -261,7 +261,6 @@ export default function EditAccountPage() {
                   <label>First name<input required maxLength={80} value={firstName} onChange={(event) => setFirstName(event.target.value)} /></label>
                   <label>Last name<input required maxLength={80} value={lastName} onChange={(event) => setLastName(event.target.value)} /></label>
                 </> : <><div className="account-readonly-field"><span>First name</span><strong>{account.first_name}</strong></div><div className="account-readonly-field"><span>Last name</span><strong>{account.last_name}</strong></div></>}
-                <div className="account-readonly-field"><span>Role</span><strong>{tenantAccount ? tenantAccount.role_codes.join(", ") || "No role" : globalAccount ? [...globalAccount.platform_roles, ...globalAccount.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role" : "No role"}</strong></div>
               </div>
               <div className="account-edit-right">
                 {canEditCredentials ? <label>Email<input type="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} /></label> : <div className="account-readonly-field"><span>Email</span><strong>{account.email ?? "Not set"}</strong></div>}
@@ -272,15 +271,14 @@ export default function EditAccountPage() {
               </div>
             </div>
             {canLinkStudent && <div className="form-grid">
-              <div><h3>Linked students</h3>
+              <div><h3 className="linked-students-heading">Linked students</h3>
                 {linkedStudentAccounts.length ? <ul className="admin-list">{linkedStudentAccounts.map((linked) => <li key={linked.link_id}><div><strong>{linked.username}</strong></div><button type="button" className="button button-quiet button-small" disabled={busy} onClick={() => void unlinkStudent(linked)}>Unlink</button></li>)}</ul> : <p className="muted">No linked students.</p>}
-                <h3>Link student</h3><p className="muted">Record guardian verification, acceptance, relationship confirmation, and consent.</p>
               </div>
-              {studentCandidates.length ? <>
+              {studentCandidates.length > 0 && <>
                 <label>Student account<select required value={studentUserId} onChange={(event) => setStudentUserId(event.target.value)}><option value="">Choose student account</option>{studentCandidates.map((candidate) => <option key={candidate.user_id} value={candidate.user_id}>{candidate.username}{candidate.role_codes.includes("student") ? " · Student" : " · not yet a Student"}</option>)}</select></label>
                 <label>Consent version<input required maxLength={64} value={consentVersion} onChange={(event) => setConsentVersion(event.target.value)} /></label>
                 <label className="check-label guardian-attestation"><input type="checkbox" checked={guardianAttested} onChange={(event) => setGuardianAttested(event.target.checked)} /><span>I verified the guardian contact, recorded acceptance and relationship confirmation, and recorded consent for this version.</span></label>
-              </> : <p className="empty">There are no eligible student accounts in this organization.</p>}
+              </>}
             </div>}
             {!isAdmin && !isOperator && tenantAccount && <p className="scope-note">Teachers can manage Parent and Student accounts only. Guardian linking is available to authorized administrators and operators.</p>}
             <div className="form-actions"><button className="button" type="submit" disabled={busy || !account.is_active || (isTenantAccount ? !canEditUsername && !canLinkStudent : !isAdmin) || (canLinkStudent && studentUserId !== "" && !guardianAttested)}>{busy ? "Saving…" : "Save account"}</button></div>

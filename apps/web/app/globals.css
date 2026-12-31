@@ -133,6 +133,7 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .account-detail-list div { min-width: 0; padding: 13px; border: 1px solid var(--line); border-radius: 9px; background: #fbfdfb; }
 .account-detail-list dt { margin-bottom: 6px; color: var(--muted); font-size: 14px; font-weight: 700; text-transform: uppercase; }
 .account-detail-list dd { margin: 0; overflow-wrap: anywhere; font-size: 16px; font-weight: 600; }
+.linked-students-heading { font-size: 21px; }
 .account-create-action { display: flex; justify-content: flex-end; margin: 12px 0; }
 .account-create-form { padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: #fbfdfb; }
 .account-filters { display: grid; grid-template-columns: minmax(220px, 1.5fr) repeat(2, minmax(170px, 1fr)); gap: 14px; margin-top: 16px; }
