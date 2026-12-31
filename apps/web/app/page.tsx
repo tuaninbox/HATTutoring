@@ -14,10 +14,10 @@ type CurrentUser = {
   memberships: Membership[];
 };
 type Tenant = { id: string; name: string; slug: string };
-type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[] };
+type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
 type Section = "overview" | "accounts" | "administration" | "settings";
-type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; is_active: boolean };
+type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; is_active: boolean; linked_accounts: string[] };
 type TenantAccountTable = { items: TenantAccount[]; total: number; offset: number; limit: number };
 type Overview = { active_accounts_by_role: Record<string, number>; archived_accounts_by_role: Record<string, number>; organization_total: number };
 type ApiError = { error?: { message?: string }; detail?: string };
@@ -125,6 +125,7 @@ export default function Home() {
       email: account.email,
       role_codes: [...account.platform_roles, ...account.memberships.flatMap((membership) => membership.roles)],
       organization_name: account.memberships.map((membership) => membership.tenant_name).join(", ") || "—",
+      linked_accounts: account.linked_accounts,
       is_active: account.is_active,
       archived_at: account.archived_at
     }));
@@ -834,7 +835,7 @@ export default function Home() {
                 <>
                   <div className="table-scroll">
                     <table className="data-table">
-                      <thead><tr><th>Username</th><th>First name</th><th>Last name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Status</th><th>Action</th></tr></thead>
+                      <thead><tr><th>Username</th><th>First name</th><th>Last name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Linked accounts</th><th>Status</th><th>Action</th></tr></thead>
                       <tbody>{visibleAccountRows.map((account) => (
                         <tr key={account.user_id}>
                           <td>{account.username}</td>
@@ -843,6 +844,7 @@ export default function Home() {
                           <td>{account.email ?? "—"}</td>
                           <td>{account.role_codes.length ? account.role_codes.join(", ") : "No tenant role"}</td>
                           <td>{account.organization_name}</td>
+                          <td>{account.linked_accounts.length ? account.linked_accounts.join(", ") : "—"}</td>
                           <td>{account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</td>
                           <td>{account.is_active && <a className="button button-quiet button-small" href={`/accounts/edit/${account.user_id}${membershipTenantId === "all" ? "" : `?tenant_id=${membershipTenantId}`}`}>Edit</a>}</td>
                         </tr>
@@ -871,10 +873,9 @@ export default function Home() {
                 <p className="muted form-intro">Manage all organizations in this deployment.</p>
                 <div className="table-scroll">
                   <table className="data-table">
-                    <thead><tr><th>Organization ID</th><th>Name</th><th>Slug</th><th>Action</th></tr></thead>
+                    <thead><tr><th>Name</th><th>Slug</th><th>Action</th></tr></thead>
                     <tbody>{tenants.map((tenant) => (
                       <tr key={tenant.id}>
-                        <td className="id-cell">{tenant.id}</td>
                         <td>{editTenantId === tenant.id ? <input aria-label="Organization name" required maxLength={160} value={editTenantName} onChange={(event) => setEditTenantName(event.target.value)} /> : tenant.name}</td>
                         <td>{editTenantId === tenant.id ? <input aria-label="Organization slug" required minLength={2} maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={editTenantSlug} onChange={(event) => setEditTenantSlug(event.target.value)} /> : tenant.slug}</td>
                         <td>{editTenantId === tenant.id ? <form className="account-row-actions" onSubmit={handleUpdateTenant}><button type="submit" className="button button-small" disabled={busy}>{busy ? "Saving…" : "Save"}</button><button type="button" className="button button-quiet button-small" onClick={() => setEditTenantId("")}>Cancel</button></form> : <button type="button" className="button button-quiet button-small" onClick={() => { setEditTenantId(tenant.id); setEditTenantName(tenant.name); setEditTenantSlug(tenant.slug); }}>Edit</button>}</td>

@@ -125,6 +125,7 @@ class AdminAccountSummary(BaseModel):
     archived_at: datetime | None
     platform_roles: list[str] = Field(default_factory=list)
     memberships: list[MembershipSummary] = Field(default_factory=list)
+    linked_accounts: list[str] = Field(default_factory=list)
 
 
 class AdminArchiveSummary(BaseModel):
@@ -164,6 +165,7 @@ class TenantAccountSummary(BaseModel):
     email: str | None
     role_codes: list[str]
     is_active: bool
+    linked_accounts: list[str] = Field(default_factory=list)
 
 
 class TenantAccountTablePage(BaseModel):

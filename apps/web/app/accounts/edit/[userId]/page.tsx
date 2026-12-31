@@ -6,8 +6,8 @@ import { useParams } from "next/navigation";
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; platform_roles: string[]; memberships: Membership[] };
 type Tenant = { id: string; name: string; slug: string };
-type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; is_active: boolean };
-type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[] };
+type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; is_active: boolean; linked_accounts: string[] };
+type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
 type ApiError = { error?: { message?: string }; detail?: string };
 
 async function readError(response: Response): Promise<string> {
@@ -81,29 +81,36 @@ export default function EditAccountPage() {
         if (!currentResponse.ok) throw new Error(await readError(currentResponse));
         const current = await currentResponse.json() as CurrentUser;
         const queryTenantId = new URLSearchParams(window.location.search).get("tenant_id") ?? "";
-        const [csrfResponse, tenantResponse, accountResponse] = await Promise.all([
+        const [csrfResponse, tenantResponse, accountResponse, adminAccountsResponse] = await Promise.all([
           fetch("/api/v1/auth/csrf", { cache: "no-store" }),
           fetch("/api/v1/tenants", { cache: "no-store" }),
           queryTenantId
             ? fetch(`/api/v1/tenants/${queryTenantId}/accounts`, { cache: "no-store" })
-            : fetch("/api/v1/admin/accounts", { cache: "no-store" })
+            : fetch("/api/v1/admin/accounts", { cache: "no-store" }),
+          current.platform_roles.includes("admin") && queryTenantId
+            ? fetch("/api/v1/admin/accounts", { cache: "no-store" })
+            : Promise.resolve(null)
         ]);
-        for (const response of [csrfResponse, tenantResponse, accountResponse]) {
+        for (const response of [csrfResponse, tenantResponse, accountResponse, adminAccountsResponse].filter((response): response is Response => response !== null)) {
           if (!response.ok) throw new Error(await readError(response));
         }
         const csrfBody = await csrfResponse.json() as { csrf_token: string };
         const tenants = await tenantResponse.json() as Tenant[];
         const tenantAccountList = queryTenantId ? await accountResponse.json() as TenantAccount[] : [];
-        const targetList = queryTenantId ? tenantAccountList : await accountResponse.json() as AdminAccount[];
+        const adminAccounts = current.platform_roles.includes("admin")
+          ? await (adminAccountsResponse ?? accountResponse).json() as AdminAccount[]
+          : [];
+        const targetList = queryTenantId ? tenantAccountList : adminAccounts;
         const target = targetList.find((item) => item.user_id === userId) ?? null;
         if (!target) throw new Error("Account not found or you do not have access to edit it.");
+        const globalTarget = adminAccounts.find((item) => item.user_id === userId) ?? null;
         if (!active) return;
         setUser(current);
         setTenantId(queryTenantId);
         setSelectedTenantId(queryTenantId);
         setTenants(tenants);
-        setGlobalEditMode(!queryTenantId);
-        setGlobalAccountDetails(!queryTenantId ? target as AdminAccount : null);
+        setGlobalEditMode(current.platform_roles.includes("admin"));
+        setGlobalAccountDetails(globalTarget);
         setTenantName(tenants.find((tenant) => tenant.id === queryTenantId)?.name ?? "");
         setAccount(target);
         setTenantAccounts(tenantAccountList);
@@ -262,11 +269,11 @@ export default function EditAccountPage() {
         <a href="/?section=administration">Administration</a>
       </nav>}
       {loading ? <section className="panel status-panel">Loading account details…</section> : error && !account ? (
-        <section className="panel"><p className="form-error" role="alert">{error}</p><a className="button button-quiet" href="/?section=accounts">Back to Accounts</a></section>
+        <section className="panel"><a className="eyebrow" href="/?section=accounts">Accounts</a><p className="form-error" role="alert">{error}</p></section>
       ) : account && user ? (
         <>
           <section className="welcome">
-            <div><p className="eyebrow">Accounts</p><h1>Edit account</h1><p className="muted">Update the details and access you are authorized to manage.</p></div>
+            <div><a className="eyebrow" href="/?section=accounts">Accounts</a><h1>Edit account</h1><p className="muted">Update the details and access you are authorized to manage.</p></div>
           </section>
           {error && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="feedback feedback-success" role="status">{notice}</p>}
@@ -277,16 +284,16 @@ export default function EditAccountPage() {
               {!canEditCredentials && <div><dt>Email</dt><dd>{account.email ?? "Not set"}</dd></div>}
               <div><dt>Status</dt><dd>{"archived_at" in account && account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</dd></div>
               {tenantAccount && <><div><dt>Organization</dt><dd>{tenantName || "—"}</dd></div><div><dt>Tenant roles</dt><dd>{tenantAccount.role_codes.join(", ") || "No tenant roles"}</dd></div></>}
-              {globalAccount && <><div><dt>Platform roles</dt><dd>{globalAccount.platform_roles.length ? globalAccount.platform_roles.join(", ") : "No platform roles"}</dd></div><div><dt>Organization memberships</dt><dd>{globalAccount.memberships.length ? globalAccount.memberships.map((membership) => `${membership.tenant_name} (${membership.roles.join(", ") || "No tenant roles"})`).join("; ") : "No organization memberships"}</dd></div></>}
+              {globalAccount && <><div><dt>Platform roles</dt><dd>{globalAccount.platform_roles.length ? globalAccount.platform_roles.join(", ") : "No platform roles"}</dd></div><div><dt>Organizations and roles</dt><dd>{globalAccount.memberships.length ? globalAccount.memberships.map((membership) => `${membership.tenant_name} (${membership.roles.join(", ") || "No tenant roles"})`).join("; ") : "No organization memberships"}</dd></div></>}
             </dl>
             {canEditCredentials && <p className="scope-note">Administrators and Operators may update the email address and set a new password for accounts in their authorized scope.</p>}
             {!canEditCredentials && <p className="scope-note">Email and password changes are restricted to the account holder in Settings.</p>}
-            {globalEditMode && isAdmin && <label>Organization membership to edit
+            {globalEditMode && isAdmin && globalAccountDetails && <label>Organization
               <select value={selectedTenantId} onChange={(event) => void selectTenantForRoles(event.target.value)}>
                 <option value="">Choose an organization</option>
-                {tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}
+                {globalAccountDetails.memberships.map((membership) => <option value={membership.tenant_id} key={membership.tenant_id}>{membership.tenant_name}</option>)}
               </select>
-              <small>Select an organization where this account has membership to view and edit its tenant roles.</small>
+              <small>Choose an organization where this account has membership to review and edit its role.</small>
             </label>}
             {canEditNameField ? <label>Username
               <input required minLength={3} maxLength={80} value={username} onChange={(event) => setUsername(event.target.value)} />
@@ -318,7 +325,6 @@ export default function EditAccountPage() {
             {!isAdmin && !isOperator && tenantAccount && <p className="scope-note">Teachers can manage Parent and Student accounts only. Guardian linking is available to authorized administrators and operators.</p>}
             <div className="form-actions"><button className="button" type="submit" disabled={busy || !account.is_active || (isTenantAccount ? !canEditUsername && !canEditRoles && !canLinkStudent : !isAdmin) || (canLinkStudent && studentUserId !== "" && !guardianAttested)}>{busy ? "Saving…" : "Save account"}</button></div>
           </form>
-          <div className="account-create-action"><a className="button button-quiet" href="/?section=accounts">Back to Accounts</a></div>
         </>
       ) : null}
     </main>

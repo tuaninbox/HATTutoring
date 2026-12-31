@@ -630,6 +630,7 @@ def list_admin_accounts(
 ) -> list[AdminAccountSummary]:
     require_permission(db, auth.user.id, "manage_account_all")
     users = db.scalars(select(User).order_by(User.username_normalized)).all()
+    linked_by_user = linked_account_labels(db)
     summaries: list[AdminAccountSummary] = []
     for target in users:
         platform_roles = db.scalars(
@@ -660,6 +661,7 @@ def list_admin_accounts(
             archived_at=target.archived_at,
             platform_roles=sorted(platform_roles),
             memberships=memberships,
+            linked_accounts=linked_by_user.get(target.id, []),
         ))
     return summaries
 
@@ -826,6 +828,7 @@ def list_tenant_accounts(
         .order_by(User.username_normalized)
     ).all()
     accounts: list[TenantAccountSummary] = []
+    linked_by_user = linked_account_labels(db, tenant_id=tenant_uuid)
     for _, target in rows:
         role_codes = get_tenant_role_codes(db, target.id, tenant_uuid)
         if is_teacher and not (is_admin or is_operator) and (
@@ -843,6 +846,7 @@ def list_tenant_accounts(
                 email=target.email,
                 role_codes=sorted(role_codes),
                 is_active=target.is_active,
+                linked_accounts=linked_by_user.get(target.id, []),
             )
         )
     return accounts
@@ -885,6 +889,7 @@ def tenant_account_table(
             .order_by(User.username_normalized)
         ).all()
         archived_accounts: list[TenantAccountSummary] = []
+        linked_by_user = linked_account_labels(db, tenant_id=tenant_uuid)
         for _, target in archived_rows:
             target_roles = get_tenant_role_codes(db, target.id, tenant_uuid)
             if is_teacher and not (is_admin or is_operator) and (
@@ -901,6 +906,7 @@ def tenant_account_table(
                     email=target.email,
                     role_codes=sorted(target_roles),
                     is_active=False,
+                    linked_accounts=linked_by_user.get(target.id, []),
                 )
             )
         if account_status == "archived":
@@ -1842,6 +1848,56 @@ def revoke_user_sessions(
         {AuthSession.revoked_at: revoked_at or utcnow()},
         synchronize_session=False,
     )
+
+
+def linked_account_labels(
+    db: Session,
+    tenant_id: UUID | None = None,
+) -> dict[UUID, list[str]]:
+    parent_user = aliased(User)
+    student_user = aliased(User)
+    query = (
+        select(
+            ParentStudentLink.tenant_id,
+            Tenant.name,
+            parent_user.id,
+            parent_user.username,
+            parent_user.first_name,
+            parent_user.last_name,
+            student_user.id,
+            student_user.username,
+            student_user.first_name,
+            student_user.last_name,
+        )
+        .join(Tenant, Tenant.id == ParentStudentLink.tenant_id)
+        .join(
+            TenantMembership,
+            TenantMembership.id == ParentStudentLink.parent_membership_id,
+        )
+        .join(parent_user, parent_user.id == TenantMembership.user_id)
+        .join(
+            StudentProfile,
+            (StudentProfile.id == ParentStudentLink.student_id)
+            & (StudentProfile.tenant_id == ParentStudentLink.tenant_id),
+        )
+        .join(student_user, student_user.id == StudentProfile.user_id)
+        .where(
+            ParentStudentLink.status == "active",
+            TenantMembership.status == "active",
+        )
+    )
+    if tenant_id is not None:
+        query = query.where(ParentStudentLink.tenant_id == tenant_id)
+    rows = db.execute(query).all()
+    labels: dict[UUID, list[str]] = {}
+    for org_id, org_name, parent_id, parent_username, parent_first, parent_last, student_id, student_username, student_first, student_last in rows:
+        parent_name = " ".join(part for part in (parent_first, parent_last) if part).strip() or parent_username
+        student_name = " ".join(part for part in (student_first, student_last) if part).strip() or student_username
+        labels.setdefault(parent_id, []).append(f"Student: {student_name} ({org_name})")
+        labels.setdefault(student_id, []).append(f"Parent/guardian: {parent_name} ({org_name})")
+    for account_id, account_labels in labels.items():
+        labels[account_id] = sorted(set(account_labels))
+    return labels
 
 
 def user_has_platform_permission(db: Session, user_id: UUID, code: str) -> bool:
