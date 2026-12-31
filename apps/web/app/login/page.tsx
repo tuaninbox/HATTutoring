@@ -65,12 +65,12 @@ export default function LoginPage() {
       ) : (
         <section className="login-layout">
           <div className="intro">
-            <p className="eyebrow">Learning, one step at a time</p>
+
             <h1>Welcome to<br />AI Tutor</h1>
             <p className="muted">Sign in with the account provided by your administrator.</p>
           </div>
           <form className="panel login-panel" onSubmit={submit}>
-            <p className="eyebrow">Your account</p>
+
             <h2>Sign in</h2>
             <label>Username
               <input autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} />
