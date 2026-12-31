@@ -146,6 +146,7 @@ export default function Home() {
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
   const canManageAccounts = isAdmin || Boolean(user?.memberships.some((membership) => membership.roles.includes("operator") || membership.roles.includes("teacher")));
   const selectedTenantRoles = user?.memberships.find((membership) => membership.tenant_id === membershipTenantId)?.roles ?? [];
+  const canArchiveOrDeleteAccounts = isAdmin || selectedTenantRoles.includes("operator");
   const allOrganizationRows = accounts
     .filter((account) => {
       const roles = [...account.platform_roles, ...account.memberships.flatMap((membership) => membership.roles)];
@@ -654,6 +655,28 @@ export default function Home() {
     }
   }
 
+  async function manageAccountArchive(account: AccountRow, action: "archive" | "delete") {
+    const verb = action === "archive" ? "Archive" : "Permanently delete";
+    if (!window.confirm(`${verb} ${account.username}?${action === "delete" ? " This cannot be undone." : " Their active sessions will be revoked."}`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const base = isAdmin
+        ? `/api/v1/admin/users/${account.user_id}`
+        : `/api/v1/tenants/${membershipTenantId}/users/${account.user_id}`;
+      const response = await fetch(action === "archive" ? `${base}/archive` : base, {
+        method: action === "archive" ? "POST" : "DELETE",
+        headers: { "X-CSRF-Token": csrfToken }
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setNotice(`Account “${account.username}” ${action === "archive" ? "archived" : "deleted"}.`);
+      if (membershipTenantId === "all") await reloadAdminData();
+      else if (isAdmin) { await reloadAdminData(); await reloadTenantAccounts(); }
+      else await reloadTenantAccounts();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : `Account ${action} failed.`);
+    } finally { setBusy(false); }
+  }
+
   async function restoreArchive(archive: AdminArchive) {
     setBusy(true);
     setError("");
@@ -889,7 +912,11 @@ export default function Home() {
                       <tbody>{visibleAccountRows.map((account) => (
                         <tr key={account.user_id}>
                           {ACCOUNT_COLUMNS.filter((column) => visibleAccountColumns[column.key]).map((column) => <td key={column.key}>{column.key === "username" ? account.username : column.key === "first_name" ? account.first_name : column.key === "last_name" ? account.last_name : column.key === "email" ? account.email ?? "—" : column.key === "roles" ? account.role_codes.length ? account.role_codes.join(", ") : "No role" : column.key === "organization" ? account.organization_name : column.key === "linked_accounts" ? account.linked_accounts.length ? account.linked_accounts.join(", ") : "—" : <AccountStatusIcon archivedAt={account.archived_at} isActive={account.is_active} />}</td>)}
-                          <td>{account.is_active && <AccountEditLink userId={account.user_id} username={account.username} tenantId={membershipTenantId} />}</td>
+                          <td className="account-row-actions">
+                            {account.is_active && canArchiveOrDeleteAccounts && <button type="button" className="table-icon-link account-action-danger" aria-label={`Archive ${account.username}`} title={`Archive ${account.username}`} disabled={busy} onClick={() => void manageAccountArchive(account, "archive")}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M3.5 6h13v10.5h-13zM2.5 3.5h15V6h-15zM7.5 9.5h5" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /></svg></button>}
+                            {account.archived_at && canArchiveOrDeleteAccounts && <button type="button" className="table-icon-link account-action-danger" aria-label={`Delete ${account.username}`} title={`Permanently delete ${account.username}`} disabled={busy} onClick={() => void manageAccountArchive(account, "delete")}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M3.5 5h13M8 5V3.5h4V5m-6.5 0 .7 11.5h7.6L14.5 5M8 8v5m4-5v5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg></button>}
+                            {account.is_active && <AccountEditLink userId={account.user_id} username={account.username} tenantId={membershipTenantId} />}
+                          </td>
                         </tr>
                       ))}</tbody>
                     </table>

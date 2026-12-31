@@ -1140,6 +1140,66 @@ def update_tenant_account(
     )
 
 
+@app.get("/api/v1/tenants/{tenant_id}/accounts/{parent_user_id}/guardian-links")
+def list_parent_guardian_links(
+    tenant_id: str,
+    parent_user_id: UUID,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> list[dict[str, str]]:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
+    is_operator = user_has_tenant_permission(db, auth.user.id, tenant_uuid, "manage_account_tenant")
+    if not (is_admin or is_operator):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "guardian_link_not_permitted")
+    parent_membership = db.scalar(select(TenantMembership).where(
+        TenantMembership.tenant_id == tenant_uuid,
+        TenantMembership.user_id == parent_user_id,
+        TenantMembership.status == "active",
+    ))
+    if parent_membership is None or "parent" not in get_tenant_role_codes(db, parent_user_id, tenant_uuid):
+        raise HTTPException(status_code=404, detail="Parent account not found in this organization")
+    rows = db.execute(
+        select(ParentStudentLink, User)
+        .join(StudentProfile, StudentProfile.id == ParentStudentLink.student_id)
+        .join(User, User.id == StudentProfile.user_id)
+        .where(
+            ParentStudentLink.tenant_id == tenant_uuid,
+            ParentStudentLink.parent_membership_id == parent_membership.id,
+            ParentStudentLink.status == "active",
+        )
+        .order_by(User.username_normalized)
+    ).all()
+    return [{"link_id": str(link.id), "user_id": str(student.id), "username": student.username} for link, student in rows]
+
+
+@app.delete("/api/v1/tenants/{tenant_id}/guardian-links/{link_id}", status_code=204)
+def unlink_parent_and_student(
+    tenant_id: str,
+    link_id: UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> Response:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
+    is_operator = user_has_tenant_permission(db, auth.user.id, tenant_uuid, "manage_account_tenant")
+    if not (is_admin or is_operator):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "guardian_link_not_permitted")
+    link = db.scalar(select(ParentStudentLink).where(
+        ParentStudentLink.id == link_id,
+        ParentStudentLink.tenant_id == tenant_uuid,
+        ParentStudentLink.status == "active",
+    ))
+    if link is None:
+        raise HTTPException(status_code=404, detail="Active guardian link not found")
+    link.status = "revoked"
+    add_audit_event(db, "guardian_student_link_revoked", "parent_student_link", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=link.id)
+    db.commit()
+    return Response(status_code=204)
+
+
 @app.post(
     "/api/v1/tenants/{tenant_id}/guardian-links",
     status_code=201,
@@ -1198,23 +1258,10 @@ def link_parent_and_student(
     student_roles = get_tenant_role_codes(db, student_user.id, tenant_uuid)
     if "parent" not in parent_roles:
         raise HTTPException(status_code=409, detail="The selected parent account needs the Parent role")
+    if "student" not in student_roles:
+        raise HTTPException(status_code=409, detail="The selected account must already have the Student role")
     if student_roles.intersection({"operator", "teacher", "parent"}):
         raise HTTPException(status_code=409, detail="The selected student account has an incompatible role")
-
-    link_exists = db.scalar(
-        select(ParentStudentLink.id).where(
-            ParentStudentLink.tenant_id == tenant_uuid,
-            ParentStudentLink.parent_membership_id == parent_membership.id,
-            ParentStudentLink.student_id == db.scalar(
-                select(StudentProfile.id).where(
-                    StudentProfile.tenant_id == tenant_uuid,
-                    StudentProfile.user_id == student_user.id,
-                )
-            ),
-        )
-    )
-    if link_exists is not None:
-        raise HTTPException(status_code=409, detail="These accounts are already linked")
 
     student_profile = db.scalar(
         select(StudentProfile).where(
@@ -1227,34 +1274,29 @@ def link_parent_and_student(
         db.add(student_profile)
         db.flush()
 
+    existing_link = db.scalar(
+        select(ParentStudentLink).where(
+            ParentStudentLink.tenant_id == tenant_uuid,
+            ParentStudentLink.parent_membership_id == parent_membership.id,
+            ParentStudentLink.student_id == student_profile.id,
+        ).with_for_update()
+    )
+    if existing_link is not None and existing_link.status == "active":
+        raise HTTPException(status_code=409, detail="These accounts are already linked")
+
     timestamp = utcnow()
-    link = ParentStudentLink(
-        tenant_id=tenant_uuid,
-        parent_membership_id=parent_membership.id,
-        student_id=student_profile.id,
-        status="active",
-        guardian_contact_verified_at=timestamp,
-        accepted_at=timestamp,
-        relationship_confirmed_at=timestamp,
-        consent_version=payload.consent_version,
-        consent_at=timestamp,
-        consent_actor_user_id=parent_user.id,
+    link = existing_link or ParentStudentLink(
+        tenant_id=tenant_uuid, parent_membership_id=parent_membership.id, student_id=student_profile.id
     )
-    student_role = db.scalar(
-        select(Role).where(Role.scope == "tenant", Role.code == "student")
-    )
-    if student_role is None:
-        raise HTTPException(status_code=500, detail="Student role is not configured")
-    db.add(link)
-    if "student" not in student_roles:
-        db.add(
-            TenantRoleGrant(
-                tenant_id=tenant_uuid,
-                membership_id=student_membership.id,
-                role_id=student_role.id,
-                granted_by=auth.user.id,
-            )
-        )
+    link.status = "active"
+    link.guardian_contact_verified_at = timestamp
+    link.accepted_at = timestamp
+    link.relationship_confirmed_at = timestamp
+    link.consent_version = payload.consent_version
+    link.consent_at = timestamp
+    link.consent_actor_user_id = parent_user.id
+    if existing_link is None:
+        db.add(link)
     add_audit_event(
         db,
         "guardian_student_link_created",
@@ -1441,6 +1483,8 @@ def grant_tenant_membership(
             TenantMembership.user_id == target_user.id,
         )
     )
+    if membership is not None:
+        raise HTTPException(status_code=409, detail="Existing account roles and memberships are read-only")
 
     actor_role_codes = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
     target_role_codes = get_tenant_role_codes(db, target_user.id, tenant_uuid)
@@ -1454,22 +1498,9 @@ def grant_tenant_membership(
             deny_tenant_role_grant(
                 db, auth.user.id, tenant_uuid, "role_target_not_permitted"
             )
-        if membership is not None and "teacher" in actor_role_codes and (
-            not target_role_codes.intersection({"parent", "student"})
-            or target_role_codes.intersection({"operator", "teacher"})
-        ):
-            deny_tenant_role_grant(
-                db, auth.user.id, tenant_uuid, "teacher_account_scope_denied"
-            )
         if "operator" in actor_role_codes and "operator" in target_role_codes:
             deny_tenant_role_grant(
                 db, auth.user.id, tenant_uuid, "operator_role_target_restricted"
-            )
-        if membership is not None and not user_has_tenant_permission(
-            db, auth.user.id, tenant_uuid, "manage_account_tenant"
-        ) and "teacher" not in actor_role_codes:
-            deny_tenant_role_grant(
-                db, auth.user.id, tenant_uuid, "membership_update_not_permitted"
             )
 
     roles = db.scalars(
@@ -1622,6 +1653,83 @@ def archive_user_as_admin(
         archived_at=archive.archived_at.isoformat(),
         purge_after=archive.purge_after.isoformat(),
     )
+
+
+@app.post("/api/v1/tenants/{tenant_id}/users/{user_id}/archive", response_model=ArchiveResponse, status_code=201)
+def archive_tenant_user(
+    tenant_id: str,
+    user_id: UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> ArchiveResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    if not user_has_tenant_permission(db, auth.user.id, tenant_uuid, "manage_account_tenant"):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "account_archive_not_permitted")
+    user = db.get(User, user_id)
+    membership = db.scalar(select(TenantMembership).where(
+        TenantMembership.tenant_id == tenant_uuid,
+        TenantMembership.user_id == user_id,
+        TenantMembership.status == "active",
+    ))
+    if user is None or membership is None:
+        raise HTTPException(status_code=404, detail="Account not found in this organization")
+    lock_user_tenants(db, user.id)
+    ensure_not_last_platform_admin(db, auth.user.id, user)
+    archive = archive_user(db, user, actor_user_id=auth.user.id)
+    db.commit()
+    return ArchiveResponse(archive_id=archive.id, archived_at=archive.archived_at.isoformat(), purge_after=archive.purge_after.isoformat())
+
+
+@app.delete("/api/v1/admin/users/{user_id}", status_code=204)
+def delete_archived_user_as_admin(
+    user_id: UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> Response:
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "manage_account_all")
+    return permanently_delete_archived_user(db, user_id, auth.user.id)
+
+
+@app.delete("/api/v1/tenants/{tenant_id}/users/{user_id}", status_code=204)
+def delete_archived_tenant_user(
+    tenant_id: str,
+    user_id: UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> Response:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    if not user_has_tenant_permission(db, auth.user.id, tenant_uuid, "manage_account_tenant"):
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "account_delete_not_permitted")
+    memberships = db.scalars(select(TenantMembership).where(TenantMembership.user_id == user_id)).all()
+    if not memberships or any(item.tenant_id != tenant_uuid for item in memberships):
+        raise HTTPException(status_code=404, detail="Account not found in this organization")
+    return permanently_delete_archived_user(db, user_id, auth.user.id)
+
+
+def permanently_delete_archived_user(db: Session, user_id: UUID, actor_user_id: UUID) -> Response:
+    user = db.get(User, user_id)
+    if user is None or user.archived_at is None:
+        raise HTTPException(status_code=409, detail="Only archived accounts can be deleted")
+    archive = db.scalar(select(AccountArchive).where(
+        AccountArchive.user_id == user_id,
+        AccountArchive.restored_at.is_(None),
+        AccountArchive.purged_at.is_(None),
+    ).order_by(AccountArchive.archived_at.desc()))
+    if archive is None:
+        raise HTTPException(status_code=409, detail="Active archive record not found")
+    archive.user_id = None
+    archive.purged_at = utcnow()
+    add_audit_event(db, "account_archive_purged", "account_archive", actor_user_id=actor_user_id, resource_id=archive.id)
+    add_audit_event(db, "account_permanently_deleted", "user", actor_user_id=actor_user_id, resource_id=user.id)
+    db.delete(user)
+    db.commit()
+    return Response(status_code=204)
 
 
 @app.post("/api/v1/admin/archives/{archive_id}/restore", status_code=204)

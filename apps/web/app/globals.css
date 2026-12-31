@@ -70,10 +70,13 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .subheading { margin: 0 0 8px; color: #263d35; font-size: 16px; }
 .scope-note { margin-top: 14px; color: #68776f; font-size: 15px; line-height: 1.5; }
 .admin-form { margin-top: 22px; }
-.account-identity-fields { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+.account-edit-columns { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; align-items: start; }
+.account-edit-left, .account-edit-right { min-width: 0; }
 .account-readonly-field { display: grid; gap: 8px; margin: 0 0 17px; color: #344842; font-size: 16px; font-weight: 600; }
 .account-readonly-field strong { min-height: 46px; display: flex; align-items: center; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: #f7faf8; color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
-.password-fields { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+.password-fields { display: grid; grid-template-columns: minmax(0, 1fr); }
+.account-action-danger { color: #a83232; }
+.account-action-danger:hover { background: #fff3f1; }
 .admin-list { list-style: none; padding: 0; margin: 18px 0 0; }
 .admin-list li { display: flex; justify-content: space-between; align-items: center; gap: 14px; border-top: 1px solid var(--line); padding: 13px 0; }
 .admin-list li div { display: grid; gap: 4px; }
@@ -156,6 +159,7 @@ footer span { padding: 0 7px; color: #b8c5be; }
   .intro h1 { font-size: 45px; }
   .login-panel { padding: 22px; }
   .form-grid { grid-template-columns: 1fr; }
+  .account-edit-columns { grid-template-columns: 1fr; gap: 0; }
   .form-actions { grid-column: 1; }
   .membership-list li { align-items: flex-start; flex-direction: column; }
   .danger-panel { align-items: flex-start; flex-direction: column; }
