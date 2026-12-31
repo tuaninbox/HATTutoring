@@ -1858,8 +1858,6 @@ def linked_account_labels(
     student_user = aliased(User)
     query = (
         select(
-            ParentStudentLink.tenant_id,
-            Tenant.name,
             parent_user.id,
             parent_user.username,
             parent_user.first_name,
@@ -1869,7 +1867,6 @@ def linked_account_labels(
             student_user.first_name,
             student_user.last_name,
         )
-        .join(Tenant, Tenant.id == ParentStudentLink.tenant_id)
         .join(
             TenantMembership,
             TenantMembership.id == ParentStudentLink.parent_membership_id,
@@ -1890,11 +1887,11 @@ def linked_account_labels(
         query = query.where(ParentStudentLink.tenant_id == tenant_id)
     rows = db.execute(query).all()
     labels: dict[UUID, list[str]] = {}
-    for org_id, org_name, parent_id, parent_username, parent_first, parent_last, student_id, student_username, student_first, student_last in rows:
+    for parent_id, parent_username, parent_first, parent_last, student_id, student_username, student_first, student_last in rows:
         parent_name = " ".join(part for part in (parent_first, parent_last) if part).strip() or parent_username
         student_name = " ".join(part for part in (student_first, student_last) if part).strip() or student_username
-        labels.setdefault(parent_id, []).append(f"Student: {student_name} ({org_name})")
-        labels.setdefault(student_id, []).append(f"Parent/guardian: {parent_name} ({org_name})")
+        labels.setdefault(parent_id, []).append(f"Student: {student_name}")
+        labels.setdefault(student_id, []).append(f"Guardian: {parent_name}")
     for account_id, account_labels in labels.items():
         labels[account_id] = sorted(set(account_labels))
     return labels

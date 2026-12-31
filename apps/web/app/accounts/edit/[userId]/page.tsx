@@ -23,12 +23,9 @@ export default function EditAccountPage() {
   const { userId } = useParams<{ userId: string }>();
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [tenantId, setTenantId] = useState("");
-  const [selectedTenantId, setSelectedTenantId] = useState("");
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantName, setTenantName] = useState("");
   const [account, setAccount] = useState<TenantAccount | AdminAccount | null>(null);
-  const [globalAccountDetails, setGlobalAccountDetails] = useState<AdminAccount | null>(null);
-  const [globalEditMode, setGlobalEditMode] = useState(false);
   const [tenantAccounts, setTenantAccounts] = useState<TenantAccount[]>([]);
   const [csrfToken, setCsrfToken] = useState("");
   const [username, setUsername] = useState("");
@@ -81,36 +78,26 @@ export default function EditAccountPage() {
         if (!currentResponse.ok) throw new Error(await readError(currentResponse));
         const current = await currentResponse.json() as CurrentUser;
         const queryTenantId = new URLSearchParams(window.location.search).get("tenant_id") ?? "";
-        const [csrfResponse, tenantResponse, accountResponse, adminAccountsResponse] = await Promise.all([
+        const [csrfResponse, tenantResponse, accountResponse] = await Promise.all([
           fetch("/api/v1/auth/csrf", { cache: "no-store" }),
           fetch("/api/v1/tenants", { cache: "no-store" }),
           queryTenantId
             ? fetch(`/api/v1/tenants/${queryTenantId}/accounts`, { cache: "no-store" })
             : fetch("/api/v1/admin/accounts", { cache: "no-store" }),
-          current.platform_roles.includes("admin") && queryTenantId
-            ? fetch("/api/v1/admin/accounts", { cache: "no-store" })
-            : Promise.resolve(null)
         ]);
-        for (const response of [csrfResponse, tenantResponse, accountResponse, adminAccountsResponse].filter((response): response is Response => response !== null)) {
+        for (const response of [csrfResponse, tenantResponse, accountResponse]) {
           if (!response.ok) throw new Error(await readError(response));
         }
         const csrfBody = await csrfResponse.json() as { csrf_token: string };
         const tenants = await tenantResponse.json() as Tenant[];
         const tenantAccountList = queryTenantId ? await accountResponse.json() as TenantAccount[] : [];
-        const adminAccounts = current.platform_roles.includes("admin")
-          ? await (adminAccountsResponse ?? accountResponse).json() as AdminAccount[]
-          : [];
-        const targetList = queryTenantId ? tenantAccountList : adminAccounts;
+        const targetList = queryTenantId ? tenantAccountList : await accountResponse.json() as AdminAccount[];
         const target = targetList.find((item) => item.user_id === userId) ?? null;
         if (!target) throw new Error("Account not found or you do not have access to edit it.");
-        const globalTarget = adminAccounts.find((item) => item.user_id === userId) ?? null;
         if (!active) return;
         setUser(current);
         setTenantId(queryTenantId);
-        setSelectedTenantId(queryTenantId);
         setTenants(tenants);
-        setGlobalEditMode(current.platform_roles.includes("admin"));
-        setGlobalAccountDetails(globalTarget);
         setTenantName(tenants.find((tenant) => tenant.id === queryTenantId)?.name ?? "");
         setAccount(target);
         setTenantAccounts(tenantAccountList);
@@ -129,51 +116,6 @@ export default function EditAccountPage() {
     void load();
     return () => { active = false; };
   }, [userId]);
-
-  async function selectTenantForRoles(nextTenantId: string) {
-    setSelectedTenantId(nextTenantId);
-    if (!nextTenantId) {
-      setTenantId("");
-      setAccount(globalAccountDetails);
-      setUsername(globalAccountDetails?.username ?? "");
-      setFirstName(globalAccountDetails?.first_name ?? "");
-      setLastName(globalAccountDetails?.last_name ?? "");
-      setEmail(globalAccountDetails?.email ?? "");
-      setTenantAccounts([]);
-      setRoleCodes([]);
-      return;
-    }
-    setTenantId("");
-    setAccount(globalAccountDetails);
-    setUsername(globalAccountDetails?.username ?? "");
-    setFirstName(globalAccountDetails?.first_name ?? "");
-    setLastName(globalAccountDetails?.last_name ?? "");
-    setEmail(globalAccountDetails?.email ?? "");
-    setTenantAccounts([]);
-    setRoleCodes([]);
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/v1/tenants/${nextTenantId}/accounts`, { cache: "no-store" });
-      if (!response.ok) throw new Error(await readError(response));
-      const items = await response.json() as TenantAccount[];
-      const target = items.find((item) => item.user_id === userId);
-      if (!target) throw new Error("This account has no active membership in that organization.");
-      setTenantId(nextTenantId);
-      setTenantName(tenants.find((tenant) => tenant.id === nextTenantId)?.name ?? "");
-      setTenantAccounts(items);
-      setAccount(target);
-      setUsername(target.username);
-      setFirstName(target.first_name);
-      setLastName(target.last_name);
-      setEmail(target.email ?? "");
-      setRoleCodes(target.role_codes);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load tenant account details.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function saveAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -222,7 +164,6 @@ export default function EditAccountPage() {
       }
       setNotice("Account details saved.");
       setAccount({ ...account, username, first_name: firstName, last_name: lastName, ...(canEditCredentials ? { email: email || null } : {}), ...(tenantAccount ? { role_codes: roleCodes } : {}) } as TenantAccount | AdminAccount);
-      if (globalEditMode) setGlobalAccountDetails((current) => current ? { ...current, username, first_name: firstName, last_name: lastName, ...(canEditCredentials ? { email: email || null } : {}) } : current);
       if (userId === user?.user_id) setUser((current) => current ? { ...current, username, first_name: firstName, last_name: lastName, ...(canEditCredentials ? { email: email || null } : {}) } : current);
       setNewPassword("");
       setPasswordConfirmation("");
@@ -266,35 +207,28 @@ export default function EditAccountPage() {
       {canManageAccounts && <nav className="section-nav" aria-label="Account sections">
         <a href="/?section=overview">Overview</a>
         <a className="active" aria-current="page" href="/?section=accounts">Accounts</a>
-        <a href="/?section=administration">Administration</a>
+        <a href="/?section=administration">Organizations</a>
       </nav>}
       {loading ? <section className="panel status-panel">Loading account details…</section> : error && !account ? (
-        <section className="panel"><a className="eyebrow" href="/?section=accounts">Accounts</a><p className="form-error" role="alert">{error}</p></section>
+        <section className="panel"><p className="form-error" role="alert">{error}</p></section>
       ) : account && user ? (
         <>
           <section className="welcome">
-            <div><a className="eyebrow" href="/?section=accounts">Accounts</a><h1>Edit account</h1><p className="muted">Update the details and access you are authorized to manage.</p></div>
+            <div><h1>Edit account</h1><p className="muted">Update the details and access you are authorized to manage.</p></div>
           </section>
           {error && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="feedback feedback-success" role="status">{notice}</p>}
           <form className="panel form-grid admin-form" onSubmit={saveAccount}>
-            <div className="section-heading"><div><p className="eyebrow">Account details</p><h2>{account.username}</h2></div></div>
+            <div className="section-heading"><div><h2>{account.username}</h2></div></div>
             <dl className="account-detail-list">
               <div><dt>Account ID</dt><dd className="id-cell">{account.user_id}</dd></div>
               {!canEditCredentials && <div><dt>Email</dt><dd>{account.email ?? "Not set"}</dd></div>}
               <div><dt>Status</dt><dd>{"archived_at" in account && account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</dd></div>
-              {tenantAccount && <><div><dt>Organization</dt><dd>{tenantName || "—"}</dd></div><div><dt>Tenant roles</dt><dd>{tenantAccount.role_codes.join(", ") || "No tenant roles"}</dd></div></>}
-              {globalAccount && <><div><dt>Platform roles</dt><dd>{globalAccount.platform_roles.length ? globalAccount.platform_roles.join(", ") : "No platform roles"}</dd></div><div><dt>Organizations and roles</dt><dd>{globalAccount.memberships.length ? globalAccount.memberships.map((membership) => `${membership.tenant_name} (${membership.roles.join(", ") || "No tenant roles"})`).join("; ") : "No organization memberships"}</dd></div></>}
+              {tenantAccount && <><div><dt>Organization</dt><dd>{tenantName || "No membership in organization"}</dd></div><div><dt>Role</dt><dd>{tenantAccount.role_codes.join(", ") || "No role"}</dd></div></>}
+              {globalAccount && <><div><dt>Role</dt><dd>{[...globalAccount.platform_roles, ...globalAccount.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role"}</dd></div><div><dt>Organization</dt><dd>{globalAccount.memberships.map((membership) => membership.tenant_name).join(", ") || "No membership in organization"}</dd></div></>}
             </dl>
             {canEditCredentials && <p className="scope-note">Administrators and Operators may update the email address and set a new password for accounts in their authorized scope.</p>}
             {!canEditCredentials && <p className="scope-note">Email and password changes are restricted to the account holder in Settings.</p>}
-            {globalEditMode && isAdmin && globalAccountDetails && <label>Organization
-              <select value={selectedTenantId} onChange={(event) => void selectTenantForRoles(event.target.value)}>
-                <option value="">Choose an organization</option>
-                {globalAccountDetails.memberships.map((membership) => <option value={membership.tenant_id} key={membership.tenant_id}>{membership.tenant_name}</option>)}
-              </select>
-              <small>Choose an organization where this account has membership to review and edit its role.</small>
-            </label>}
             {canEditNameField ? <label>Username
               <input required minLength={3} maxLength={80} value={username} onChange={(event) => setUsername(event.target.value)} />
             </label> : <dl className="account-detail-list"><div><dt>Username</dt><dd>{account.username}</dd></div></dl>}
@@ -307,7 +241,7 @@ export default function EditAccountPage() {
               <label>New password <span className="optional">leave blank to keep current</span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
               <label>Confirm new password<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required={newPassword.length > 0} value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} /></label>
             </>}
-            {tenantAccount && canEditRoles && <fieldset className="role-fieldset"><legend>Tenant roles</legend>
+            {tenantAccount && canEditRoles && <fieldset className="role-fieldset"><legend>Role</legend>
               {availableRoles.map((role) => <label className="check-label" key={role}>
                 <input type="radio" name="tenant-account-role" checked={roleCodes[0] === role} onChange={() => setRoleCodes([role])} />
                 <span>{role[0].toUpperCase() + role.slice(1)}</span>
@@ -315,7 +249,7 @@ export default function EditAccountPage() {
             </fieldset>}
             {tenantAccount && isOperator && tenantAccount.role_codes.includes("operator") && <p className="scope-note">Operators cannot change another Operator account's tenant roles.</p>}
             {canLinkStudent && <div className="form-grid">
-              <div><p className="eyebrow">Parent account</p><h3>Link a student account</h3><p className="muted">Record guardian verification, acceptance, relationship confirmation, and consent.</p></div>
+              <div><h3>Link a student account</h3><p className="muted">Record guardian verification, acceptance, relationship confirmation, and consent.</p></div>
               {studentCandidates.length ? <>
                 <label>Student account<select required value={studentUserId} onChange={(event) => setStudentUserId(event.target.value)}><option value="">Choose student account</option>{studentCandidates.map((candidate) => <option key={candidate.user_id} value={candidate.user_id}>{candidate.username}{candidate.role_codes.includes("student") ? " · Student" : " · not yet a Student"}</option>)}</select></label>
                 <label>Consent version<input required maxLength={64} value={consentVersion} onChange={(event) => setConsentVersion(event.target.value)} /></label>

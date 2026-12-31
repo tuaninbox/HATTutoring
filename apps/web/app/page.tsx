@@ -62,6 +62,7 @@ export default function Home() {
   const [accountSearch, setAccountSearch] = useState("");
   const [accountRoleFilter, setAccountRoleFilter] = useState("");
   const [accountStatusFilter, setAccountStatusFilter] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(true);
   const [accountOffset, setAccountOffset] = useState(0);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [section, setSection] = useState<Section>("overview");
@@ -284,7 +285,7 @@ export default function Home() {
     setTenants(tenantItems);
     setAccounts(accountItems);
     setArchives(archiveItems);
-    if (membershipTenantId) await reloadTenantAccounts(membershipTenantId);
+    if (membershipTenantId && membershipTenantId !== "all") await reloadTenantAccounts(membershipTenantId);
   }
 
   async function reloadTenantAccounts(tenantIdToLoad = membershipTenantId) {
@@ -673,7 +674,6 @@ export default function Home() {
           {!canManageAccounts && user.memberships.some((membership) => membership.roles.includes("student") || membership.roles.includes("parent")) && (
             <section className="welcome">
               <div>
-                <p className="eyebrow">Account</p>
                 <h1>Welcome, {user.username}</h1>
                 <p className="muted">Your account summary and tools are organized below.</p>
               </div>
@@ -683,12 +683,11 @@ export default function Home() {
             <nav className="section-nav" aria-label="Account sections">
               <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
               <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>
-              <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>
+              <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Organizations</button>
             </nav>
           )}
 
           <section className="panel overview-panel" hidden={section !== "overview"}>
-            <p className="eyebrow">Overview</p>
             <h2>Account and organization totals</h2>
             {!overview ? <p className="muted">Loading totals…</p> : (
               <>
@@ -708,7 +707,7 @@ export default function Home() {
           </section>
 
           <section className="panel account-settings" hidden={section !== "settings"}>
-            <div className="section-heading"><div><p className="eyebrow">Settings</p><h2>Your account</h2></div></div>
+            <div className="section-heading"><div><h2>Your account</h2></div></div>
             <dl className="account-detail-list"><div><dt>Account ID</dt><dd>{user.user_id}</dd></div><div><dt>Username</dt><dd>{user.username}</dd></div><div><dt>Timezone</dt><dd>{user.timezone}</dd></div></dl>
             <form className="form-grid admin-form" onSubmit={handleUpdateProfile}>
               <label>First name<input required maxLength={80} value={profileFirstName} onChange={(event) => setProfileFirstName(event.target.value)} /></label>
@@ -716,7 +715,7 @@ export default function Home() {
               <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Save name"}</button></div>
             </form>
             <div className="settings-divider" />
-            <div className="section-heading"><div><p className="eyebrow">Account details</p><h2>Email address</h2></div></div>
+            <div className="section-heading"><div><h2>Email address</h2></div></div>
             <p className="muted form-intro">Confirm your current password before changing your email.</p>
             <form className="form-grid admin-form" onSubmit={handleUpdateEmail}>
               <label>Email address
@@ -729,7 +728,7 @@ export default function Home() {
             </form>
 
             <div className="settings-divider" />
-            <div className="section-heading"><div><p className="eyebrow">Security</p><h2>Change password</h2></div></div>
+            <div className="section-heading"><div><h2>Change password</h2></div></div>
             <p className="muted form-intro">Your current password is required. Other active sessions will be signed out.</p>
             <form className="form-grid admin-form" onSubmit={handleChangePassword}>
               <label>Current password
@@ -746,7 +745,7 @@ export default function Home() {
             </form>
 
             <div className="settings-divider" />
-            <div className="section-heading"><div><p className="eyebrow">Preferences</p><h2>Timezone</h2></div></div>
+            <div className="section-heading"><div><h2>Timezone</h2></div></div>
             <p className="muted form-intro">Dates and times are shown in your selected timezone.</p>
             <form className="form-grid admin-form" onSubmit={handleUpdateTimezone}>
               <label>Timezone
@@ -759,16 +758,16 @@ export default function Home() {
 
             <div className="settings-divider" />
             <div className="danger-panel account-archive-row">
-              <div><p className="eyebrow">Account controls</p><h2>Archive your account</h2><p className="muted">This signs you out and schedules your account for deletion after the retention period.</p></div>
+              <div><h2>Archive your account</h2><p className="muted">This signs you out and schedules your account for deletion after the retention period.</p></div>
               <button className="button button-danger" onClick={() => void archiveOwnAccount()} disabled={busy}>Archive my account</button>
             </div>
           </section>
 
-          {!isAdmin && section === "administration" && <section className="panel"><p className="eyebrow">Administration</p><h2>Organization administration</h2><p className="muted">No organization management actions are available for your role. Your authorized organizations are listed in Overview.</p></section>}
+          {!isAdmin && section === "administration" && <section className="panel"><h2>Organizations</h2><p className="muted">No organization management actions are available for your role. Your authorized organizations are listed in Overview.</p></section>}
 
           {canManageAccounts && (
             <section className="panel" hidden={section !== "accounts"}>
-              <div className="section-heading"><div><p className="eyebrow">Scoped account management</p><h2>Accounts</h2></div></div>
+              <div className="section-heading"><div><h2>Accounts</h2></div><button type="button" className="button button-quiet button-small filter-toggle" aria-label={filtersOpen ? "Hide account filters" : "Show account filters"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M3 4h14l-5.5 6.3v4.4l-3 1.5v-5.9L3 4Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /></svg><span>Filters</span></button></div>
               <p className="muted form-intro">
                 {isAdmin ? "View all deployment accounts or choose one organization to narrow the list." : selectedTenantRoles.includes("operator") ? "You can manage accounts in your assigned organization." : "You can manage Parent and Student accounts in your assigned organization."}
               </p>
@@ -811,7 +810,7 @@ export default function Home() {
                   <div className="form-actions"><button type="submit" className="button" disabled={busy || !tenantNewRoles.length}>{busy ? "Working…" : "Create account"}</button></div>
                 </form>
               )}
-              {membershipTenantId && (
+              {membershipTenantId && filtersOpen && (
                 <div className="account-filters">
                   <label>Search accounts
                     <input placeholder="Username, name, email, or ID" value={accountSearch} onChange={(event) => { setAccountSearch(event.target.value); setAccountOffset(0); }} />
@@ -845,8 +844,8 @@ export default function Home() {
                           <td>{account.role_codes.length ? account.role_codes.join(", ") : "No tenant role"}</td>
                           <td>{account.organization_name}</td>
                           <td>{account.linked_accounts.length ? account.linked_accounts.join(", ") : "—"}</td>
-                          <td>{account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</td>
-                          <td>{account.is_active && <a className="button button-quiet button-small" href={`/accounts/edit/${account.user_id}${membershipTenantId === "all" ? "" : `?tenant_id=${membershipTenantId}`}`}>Edit</a>}</td>
+                          <td><span className={`account-status-icon ${account.archived_at ? "archived" : account.is_active ? "active" : "inactive"}`} role="img" aria-label={account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"} title={account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none">{account.archived_at ? <><path d="M3.5 6h13v10.5h-13zM2.5 3.5h15V6h-15zM7.5 9.5h5" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /></> : account.is_active ? <><circle cx="10" cy="10" r="7.5" fill="currentColor" /><path d="m6.5 10 2.2 2.2 4.8-4.8" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></> : <><circle cx="10" cy="10" r="7.5" fill="currentColor" /><path d="M6.5 10h7" stroke="white" strokeWidth="1.8" strokeLinecap="round" /></>}</svg></span></td>
+                          <td>{account.is_active && <a className="table-icon-link" aria-label={`Edit ${account.username}`} title={`Edit ${account.username}`} href={`/accounts/edit/${account.user_id}${membershipTenantId === "all" ? "" : `?tenant_id=${membershipTenantId}`}`}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m12.8 3.2 4 4M4 16l2.7-.5L16 6.2a1.4 1.4 0 0 0-2-2l-9.3 9.3L4 16Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg></a>}</td>
                         </tr>
                       ))}</tbody>
                     </table>
@@ -859,9 +858,9 @@ export default function Home() {
 
           {!canManageAccounts && section === "accounts" && (
             <section className="panel">
-              <div className="section-heading"><div><p className="eyebrow">Accounts</p><h2>Your account</h2></div></div>
+              <div className="section-heading"><div><h2>Your account</h2></div></div>
               <div className="table-scroll"><table className="data-table"><thead><tr><th>Username</th><th>First name</th><th>Last name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Action</th></tr></thead><tbody><tr>
-                <td>{user.username}</td><td>{user.first_name}</td><td>{user.last_name}</td><td>{user.email ?? "—"}</td><td>{[...user.platform_roles, ...user.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role"}</td><td>{user.memberships.map((membership) => membership.tenant_name).join(", ") || "—"}</td><td><button type="button" className="button button-quiet button-small" onClick={() => setSection("settings")}>Edit</button></td>
+                <td>{user.username}</td><td>{user.first_name}</td><td>{user.last_name}</td><td>{user.email ?? "—"}</td><td>{[...user.platform_roles, ...user.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role"}</td><td>{user.memberships.map((membership) => membership.tenant_name).join(", ") || "—"}</td><td><button type="button" className="table-icon-link" aria-label="Edit your account" title="Edit your account" onClick={() => setSection("settings")}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m12.8 3.2 4 4M4 16l2.7-.5L16 6.2a1.4 1.4 0 0 0-2-2l-9.3 9.3L4 16Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg></button></td>
               </tr></tbody></table></div>
             </section>
           )}
@@ -869,7 +868,7 @@ export default function Home() {
           {isAdmin && section === "administration" && (
             <>
               <section className="panel">
-                <div className="section-heading"><div><p className="eyebrow">Administration</p><h2>Organizations</h2></div><button className="button" type="button" aria-expanded={addTenantOpen} aria-controls="new-organization-form" onClick={() => setAddTenantOpen((open) => !open)}>{addTenantOpen ? "Close add organization" : "Add organization"}</button></div>
+                <div className="section-heading"><div><h2>Organizations</h2></div><button className="button" type="button" aria-expanded={addTenantOpen} aria-controls="new-organization-form" onClick={() => setAddTenantOpen((open) => !open)}>{addTenantOpen ? "Close add organization" : "Add organization"}</button></div>
                 <p className="muted form-intro">Manage all organizations in this deployment.</p>
                 <div className="table-scroll">
                   <table className="data-table">
@@ -908,12 +907,10 @@ export default function Home() {
       ) : (
         <section className="login-layout">
           <div className="intro">
-            <p className="eyebrow">Learning, one step at a time</p>
             <h1>Welcome to<br />AI Tutor</h1>
             <p className="muted">Sign in with the account provided by your administrator.</p>
           </div>
           <form className="panel login-panel" onSubmit={handleLogin}>
-            <p className="eyebrow">Your account</p>
             <h2>Sign in</h2>
             <label>Username
               <input autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} />
