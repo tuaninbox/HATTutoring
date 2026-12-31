@@ -1867,6 +1867,7 @@ def linked_account_labels(
             student_user.first_name,
             student_user.last_name,
         )
+        .select_from(ParentStudentLink)
         .join(
             TenantMembership,
             TenantMembership.id == ParentStudentLink.parent_membership_id,
