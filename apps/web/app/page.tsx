@@ -698,7 +698,7 @@ export default function Home() {
   return (
     <main className="shell">
       <header className="topbar">
-        <a className="brand" href="/" aria-label="AI Tutor home">AI Tutor</a>
+        <a className="brand" href="/" aria-label="AI Tutor home"><img src="/ai-tutor-mark.svg" alt="" />AI Tutor</a>
         {canManageAccounts && (
           <nav className="section-nav" aria-label="Account sections">
             <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>

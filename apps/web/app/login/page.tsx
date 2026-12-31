@@ -59,7 +59,7 @@ export default function LoginPage() {
 
   return (
     <main className="shell">
-      <header className="topbar"><a className="brand" href="/">AI Tutor</a></header>
+      <header className="topbar"><a className="brand" href="/"><img src="/ai-tutor-mark.svg" alt="" />AI Tutor</a></header>
       {!ready ? (
         <section className="panel status-panel" aria-live="polite">Checking your session…</section>
       ) : (

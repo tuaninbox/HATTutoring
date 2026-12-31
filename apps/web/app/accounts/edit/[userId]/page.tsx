@@ -193,7 +193,7 @@ export default function EditAccountPage() {
   return (
     <main className="shell">
       <header className="topbar">
-        <a className="brand" href="/">AI Tutor</a>
+        <a className="brand" href="/"><img src="/ai-tutor-mark.svg" alt="" />AI Tutor</a>
         {canManageAccounts && <nav className="section-nav" aria-label="Account sections">
           <a href="/?section=overview">Overview</a>
           <a className="active" aria-current="page" href="/?section=accounts">Accounts</a>

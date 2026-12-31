@@ -19,7 +19,8 @@ button, input, select { font: inherit; }
 button { cursor: pointer; font-size: 90%; }
 .shell { width: calc(100% - 64px); margin: 0 auto; min-height: 100vh; }
 .topbar { min-height: 82px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); }
-.brand { color: var(--ink); text-decoration: none; font: 800 26px ui-sans-serif, system-ui, sans-serif; letter-spacing: -1px; }
+.brand { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); text-decoration: none; font: 800 26px ui-sans-serif, system-ui, sans-serif; letter-spacing: -1px; white-space: nowrap; }
+.brand img { width: 36px; height: 36px; display: block; }
 .button { border: 0; border-radius: 9px; background: var(--green); color: white; min-height: 40px; padding: 0 17px; font-weight: 700; transition: background .15s ease, transform .15s ease; }
 .button:hover:not(:disabled) { background: var(--green-dark); transform: translateY(-1px); }
 .button:disabled { cursor: wait; opacity: .6; }
