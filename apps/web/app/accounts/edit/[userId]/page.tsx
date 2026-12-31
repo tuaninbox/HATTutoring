@@ -60,6 +60,8 @@ export default function EditAccountPage() {
   const isTenantAccount = tenantId !== "";
   const tenantAccount = isTenantAccount ? account as TenantAccount | null : null;
   const globalAccount = !isTenantAccount ? account as AdminAccount | null : null;
+  const isParentAccount = tenantAccount?.role_codes.includes("parent") ?? globalAccount?.memberships.some((membership) => membership.roles.includes("parent")) ?? false;
+  const linkedStudents = account?.linked_accounts.flatMap((linked) => linked.startsWith("Student:") ? linked.slice("Student:".length).split(",").map((name) => name.trim()).filter(Boolean) : []) ?? [];
   const canEditNameField = Boolean(account?.is_active && (isTenantAccount ? canEditUsername : isAdmin));
   const canLinkStudent = Boolean(isTenantAccount && roleCodes.includes("parent") && (isAdmin || isOperator));
   const studentCandidates = tenantAccounts.filter((item) =>
@@ -127,6 +129,7 @@ export default function EditAccountPage() {
     setBusy(true);
     setError("");
     setNotice("");
+    let updatedLinkedAccounts = [...account.linked_accounts];
     try {
       const path = isTenantAccount
         ? `/api/v1/tenants/${tenantId}/accounts/${userId}`
@@ -159,11 +162,17 @@ export default function EditAccountPage() {
           body: JSON.stringify({ parent_user_id: userId, student_user_id: studentUserId, consent_version: consentVersion, guardian_verification_attested: guardianAttested })
         });
         if (!response.ok) throw new Error(await readError(response));
+        const refreshResponse = await fetch(`/api/v1/tenants/${tenantId}/accounts`, { cache: "no-store" }).catch(() => null);
+        if (refreshResponse?.ok) {
+          const refreshedAccounts = await refreshResponse.json() as TenantAccount[];
+          setTenantAccounts(refreshedAccounts);
+          updatedLinkedAccounts = refreshedAccounts.find((item) => item.user_id === userId)?.linked_accounts ?? updatedLinkedAccounts;
+        }
         setGuardianAttested(false);
         setStudentUserId("");
       }
       setNotice("Account details saved.");
-      setAccount({ ...account, username, first_name: firstName, last_name: lastName, ...(canEditCredentials ? { email: email || null } : {}), ...(tenantAccount ? { role_codes: roleCodes } : {}) } as TenantAccount | AdminAccount);
+      setAccount({ ...account, username, first_name: firstName, last_name: lastName, linked_accounts: updatedLinkedAccounts, ...(canEditCredentials ? { email: email || null } : {}), ...(tenantAccount ? { role_codes: roleCodes } : {}) } as TenantAccount | AdminAccount);
       if (userId === user?.user_id) setUser((current) => current ? { ...current, username, first_name: firstName, last_name: lastName, ...(canEditCredentials ? { email: email || null } : {}) } : current);
       setNewPassword("");
       setPasswordConfirmation("");
@@ -214,7 +223,7 @@ export default function EditAccountPage() {
       ) : account && user ? (
         <>
           <section className="welcome">
-            <div><h1>Edit account</h1><p className="muted">Update the details and access you are authorized to manage.</p></div>
+            <div><h1 className="edit-account-title">Edit account</h1><p className="muted">Update the details and access you are authorized to manage.</p></div>
           </section>
           {error && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="feedback feedback-success" role="status">{notice}</p>}
@@ -222,25 +231,25 @@ export default function EditAccountPage() {
             <div className="section-heading"><div><h2>{account.username}</h2></div></div>
             <dl className="account-detail-list">
               <div><dt>Account ID</dt><dd className="id-cell">{account.user_id}</dd></div>
-              {!canEditCredentials && <div><dt>Email</dt><dd>{account.email ?? "Not set"}</dd></div>}
               <div><dt>Status</dt><dd>{"archived_at" in account && account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</dd></div>
               {tenantAccount && <><div><dt>Organization</dt><dd>{tenantName || "No membership in organization"}</dd></div><div><dt>Role</dt><dd>{tenantAccount.role_codes.join(", ") || "No role"}</dd></div></>}
               {globalAccount && <><div><dt>Role</dt><dd>{[...globalAccount.platform_roles, ...globalAccount.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role"}</dd></div><div><dt>Organization</dt><dd>{globalAccount.memberships.map((membership) => membership.tenant_name).join(", ") || "No membership in organization"}</dd></div></>}
+              {isParentAccount && <div><dt>Linked students</dt><dd>{linkedStudents.length ? linkedStudents.join(", ") : "No linked students"}</dd></div>}
             </dl>
             {canEditCredentials && <p className="scope-note">Administrators and Operators may update the email address and set a new password for accounts in their authorized scope.</p>}
             {!canEditCredentials && <p className="scope-note">Email and password changes are restricted to the account holder in Settings.</p>}
-            {canEditNameField ? <label>Username
-              <input required minLength={3} maxLength={80} value={username} onChange={(event) => setUsername(event.target.value)} />
-            </label> : <dl className="account-detail-list"><div><dt>Username</dt><dd>{account.username}</dd></div></dl>}
-            {canEditNameField ? <>
-              <label>First name<input required maxLength={80} value={firstName} onChange={(event) => setFirstName(event.target.value)} /></label>
-              <label>Last name<input required maxLength={80} value={lastName} onChange={(event) => setLastName(event.target.value)} /></label>
-            </> : <dl className="account-detail-list"><div><dt>First name</dt><dd>{account.first_name}</dd></div><div><dt>Last name</dt><dd>{account.last_name}</dd></div></dl>}
-            {canEditCredentials && <>
-              <label>Email<input type="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+            <div className="account-identity-fields">
+              {canEditNameField ? <label>Username<input required minLength={3} maxLength={80} value={username} onChange={(event) => setUsername(event.target.value)} /></label> : <div className="account-readonly-field"><span>Username</span><strong>{account.username}</strong></div>}
+              {canEditCredentials ? <label>Email<input type="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} /></label> : <div className="account-readonly-field"><span>Email</span><strong>{account.email ?? "Not set"}</strong></div>}
+              {canEditNameField ? <>
+                <label>First name<input required maxLength={80} value={firstName} onChange={(event) => setFirstName(event.target.value)} /></label>
+                <label>Last name<input required maxLength={80} value={lastName} onChange={(event) => setLastName(event.target.value)} /></label>
+              </> : <><div className="account-readonly-field"><span>First name</span><strong>{account.first_name}</strong></div><div className="account-readonly-field"><span>Last name</span><strong>{account.last_name}</strong></div></>}
+            </div>
+            {canEditCredentials && <div className="password-fields">
               <label>New password <span className="optional">leave blank to keep current</span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
               <label>Confirm new password<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required={newPassword.length > 0} value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} /></label>
-            </>}
+            </div>}
             {tenantAccount && canEditRoles && <fieldset className="role-fieldset"><legend>Role</legend>
               {availableRoles.map((role) => <label className="check-label" key={role}>
                 <input type="radio" name="tenant-account-role" checked={roleCodes[0] === role} onChange={() => setRoleCodes([role])} />
@@ -249,7 +258,7 @@ export default function EditAccountPage() {
             </fieldset>}
             {tenantAccount && isOperator && tenantAccount.role_codes.includes("operator") && <p className="scope-note">Operators cannot change another Operator account's tenant roles.</p>}
             {canLinkStudent && <div className="form-grid">
-              <div><h3>Link a student account</h3><p className="muted">Record guardian verification, acceptance, relationship confirmation, and consent.</p></div>
+              <div><h3>Link students</h3><p className="muted">Record guardian verification, acceptance, relationship confirmation, and consent.</p></div>
               {studentCandidates.length ? <>
                 <label>Student account<select required value={studentUserId} onChange={(event) => setStudentUserId(event.target.value)}><option value="">Choose student account</option>{studentCandidates.map((candidate) => <option key={candidate.user_id} value={candidate.user_id}>{candidate.username}{candidate.role_codes.includes("student") ? " · Student" : " · not yet a Student"}</option>)}</select></label>
                 <label>Consent version<input required maxLength={64} value={consentVersion} onChange={(event) => setConsentVersion(event.target.value)} /></label>
