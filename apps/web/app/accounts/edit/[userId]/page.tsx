@@ -57,6 +57,7 @@ export default function EditAccountPage() {
   const isTenantAccount = tenantId !== "";
   const tenantAccount = isTenantAccount ? account as TenantAccount | null : null;
   const globalAccount = !isTenantAccount ? account as AdminAccount | null : null;
+  const canEditNameField = Boolean(account?.is_active && (isTenantAccount ? canEditUsername : isAdmin));
   const canLinkStudent = Boolean(isTenantAccount && roleCodes.includes("parent") && (isAdmin || isOperator));
   const studentCandidates = tenantAccounts.filter((item) =>
     item.user_id !== userId && !item.role_codes.some((role) => ["operator", "teacher", "parent"].includes(role))
@@ -256,9 +257,9 @@ export default function EditAccountPage() {
               </select>
               <small>Select an organization where this account has membership to view and edit its tenant roles.</small>
             </label>}
-            <label>Name
-              <input required minLength={3} maxLength={80} disabled={!account.is_active || (isTenantAccount ? !canEditUsername : !isAdmin)} value={username} onChange={(event) => setUsername(event.target.value)} />
-            </label>
+            {canEditNameField ? <label>Name
+              <input required minLength={3} maxLength={80} value={username} onChange={(event) => setUsername(event.target.value)} />
+            </label> : <dl className="account-detail-list"><div><dt>Name</dt><dd>{account.username}</dd></div></dl>}
             {tenantAccount && canEditRoles && <fieldset className="role-fieldset"><legend>Tenant roles</legend>
               {availableRoles.map((role) => <label className="check-label" key={role}>
                 <input type="checkbox" checked={roleCodes.includes(role)} onChange={(event) => setRoleCodes((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} />

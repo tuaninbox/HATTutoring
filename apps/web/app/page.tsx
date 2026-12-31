@@ -72,6 +72,7 @@ export default function Home() {
   const [newUsername, setNewUsername] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [newPasswordConfirm, setNewPasswordConfirm] = useState("");
   const [tenantId, setTenantId] = useState("");
   const [tenantRoles, setTenantRoles] = useState<string[]>([]);
   const [tenantName, setTenantName] = useState("");
@@ -89,6 +90,7 @@ export default function Home() {
   const [tenantNewUsername, setTenantNewUsername] = useState("");
   const [tenantNewEmail, setTenantNewEmail] = useState("");
   const [tenantNewPassword, setTenantNewPassword] = useState("");
+  const [tenantNewPasswordConfirm, setTenantNewPasswordConfirm] = useState("");
   const [tenantNewRoles, setTenantNewRoles] = useState<string[]>([]);
   const [tenantCreateOpen, setTenantCreateOpen] = useState(false);
   const [editTenantId, setEditTenantId] = useState("");
@@ -424,6 +426,10 @@ export default function Home() {
 
   async function handleProvision(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (newPassword !== newPasswordConfirm) {
+      setError("The initial passwords do not match.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -444,6 +450,7 @@ export default function Home() {
       setNewUsername("");
       setNewEmail("");
       setNewPassword("");
+      setNewPasswordConfirm("");
       setNotice(`Account “${account.username}” created${account.tenant_roles.length ? ` with ${account.tenant_roles.join(" and ")} access` : ""}.`);
       await reloadAdminData();
     } catch (cause) {
@@ -512,6 +519,10 @@ export default function Home() {
 
   async function handleCreateTenantAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (tenantNewPassword !== tenantNewPasswordConfirm) {
+      setError("The initial passwords do not match.");
+      return;
+    }
     if (!membershipTenantId || !tenantNewRoles.length) {
       setError("Choose an organization and at least one permitted role.");
       return;
@@ -530,6 +541,7 @@ export default function Home() {
       setTenantNewUsername("");
       setTenantNewEmail("");
       setTenantNewPassword("");
+      setTenantNewPasswordConfirm("");
       setTenantNewRoles([]);
       setNotice(`Account “${account.username}” created.`);
       await reloadTenantAccounts();
@@ -808,6 +820,7 @@ export default function Home() {
                   <label>Username<input required minLength={3} maxLength={80} value={newUsername} onChange={(event) => setNewUsername(event.target.value)} /></label>
                   <label>Email <span className="optional">optional</span><input type="email" maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label>
                   <label>Initial password<input required type="password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
+                  <label>Confirm initial password<input required type="password" minLength={12} maxLength={128} value={newPasswordConfirm} onChange={(event) => setNewPasswordConfirm(event.target.value)} /></label>
                   <label>Organization<select value={tenantId} onChange={(event) => { setTenantId(event.target.value); if (!event.target.value) setTenantRoles([]); }}><option value="">No organization</option>{tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}</select></label>
                   <fieldset className="role-fieldset" disabled={!tenantId}><legend>Organization roles</legend>{(["operator", "teacher", "parent"] as const).map((role) => <label className="check-label" key={role}><input type="checkbox" checked={tenantRoles.includes(role)} onChange={(event) => setTenantRoles((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}</fieldset>
                   <div className="form-actions"><button type="submit" className="button" disabled={busy}>{busy ? "Working…" : "Create account"}</button></div>
@@ -818,6 +831,7 @@ export default function Home() {
                   <label>Username<input required minLength={3} maxLength={80} value={tenantNewUsername} onChange={(event) => setTenantNewUsername(event.target.value)} /></label>
                   <label>Email <span className="optional">optional</span><input type="email" maxLength={254} value={tenantNewEmail} onChange={(event) => setTenantNewEmail(event.target.value)} /></label>
                   <label>Initial password<input required type="password" minLength={12} maxLength={128} value={tenantNewPassword} onChange={(event) => setTenantNewPassword(event.target.value)} /></label>
+                  <label>Confirm initial password<input required type="password" minLength={12} maxLength={128} value={tenantNewPasswordConfirm} onChange={(event) => setTenantNewPasswordConfirm(event.target.value)} /></label>
                   <fieldset className="role-fieldset"><legend>Permitted roles</legend>
                     {(selectedTenantRoles.includes("operator") ? ["teacher", "parent"] : ["parent"]).map((role) => <label className="check-label" key={role}><input type="checkbox" checked={tenantNewRoles.includes(role)} onChange={(event) => setTenantNewRoles((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}
                   </fieldset>
