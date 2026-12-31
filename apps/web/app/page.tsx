@@ -17,10 +17,43 @@ type Tenant = { id: string; name: string; slug: string };
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
 type Section = "overview" | "accounts" | "administration" | "settings";
-type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; is_active: boolean; linked_accounts: string[] };
+type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; is_active: boolean; archived_at: string | null; linked_accounts: string[] };
 type TenantAccountTable = { items: TenantAccount[]; total: number; offset: number; limit: number };
+type AccountRow = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; organization_name: string; linked_accounts: string[]; is_active: boolean; archived_at: string | null };
+type AccountColumnKey = "username" | "first_name" | "last_name" | "email" | "roles" | "organization" | "linked_accounts" | "status";
+type AccountSortOrder = "asc" | "desc";
 type Overview = { active_accounts_by_role: Record<string, number>; archived_accounts_by_role: Record<string, number>; organization_total: number };
 type ApiError = { error?: { message?: string }; detail?: string };
+
+const ACCOUNT_COLUMNS: { key: AccountColumnKey; label: string }[] = [
+  { key: "username", label: "Username" },
+  { key: "first_name", label: "First name" },
+  { key: "last_name", label: "Last name" },
+  { key: "email", label: "Email" },
+  { key: "roles", label: "Roles" },
+  { key: "organization", label: "Organization" },
+  { key: "linked_accounts", label: "Linked accounts" },
+  { key: "status", label: "Status" }
+];
+
+function accountSortValue(account: AccountRow, key: AccountColumnKey): string {
+  switch (key) {
+    case "roles": return account.role_codes.join(", ");
+    case "organization": return account.organization_name;
+    case "linked_accounts": return account.linked_accounts.join(", ");
+    case "status": return account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive";
+    default: return account[key] ?? "";
+  }
+}
+
+function AccountStatusIcon({ archivedAt, isActive }: { archivedAt: string | null; isActive: boolean }) {
+  const status = archivedAt ? "Archived" : isActive ? "Active" : "Inactive";
+  return <span className={`account-status-icon ${archivedAt ? "archived" : isActive ? "active" : "inactive"}`} role="img" aria-label={status} title={status}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none">{archivedAt ? <><path d="M3.5 6h13v10.5h-13zM2.5 3.5h15V6h-15zM7.5 9.5h5" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /></> : isActive ? <><circle cx="10" cy="10" r="7.5" fill="currentColor" /><path d="m6.5 10 2.2 2.2 4.8-4.8" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></> : <><circle cx="10" cy="10" r="7.5" fill="currentColor" /><path d="M6.5 10h7" stroke="white" strokeWidth="1.8" strokeLinecap="round" /></>}</svg></span>;
+}
+
+function AccountEditLink({ userId, username, tenantId }: { userId: string; username: string; tenantId: string }) {
+  return <a className="table-icon-link" aria-label={`Edit ${username}`} title={`Edit ${username}`} href={`/accounts/edit/${userId}${tenantId === "all" ? "" : `?tenant_id=${tenantId}`}`}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m12.8 3.2 4 4M4 16l2.7-.5L16 6.2a1.4 1.4 0 0 0-2-2l-9.3 9.3L4 16Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg></a>;
+}
 
 const TIMEZONES = [
   "UTC", "Australia/Perth", "Australia/Adelaide", "Australia/Brisbane", "Australia/Melbourne",
@@ -62,7 +95,12 @@ export default function Home() {
   const [accountSearch, setAccountSearch] = useState("");
   const [accountRoleFilter, setAccountRoleFilter] = useState("");
   const [accountStatusFilter, setAccountStatusFilter] = useState("all");
-  const [filtersOpen, setFiltersOpen] = useState(true);
+  const [accountSortBy, setAccountSortBy] = useState<AccountColumnKey>("username");
+  const [accountSortOrder, setAccountSortOrder] = useState<AccountSortOrder>("asc");
+  const [visibleAccountColumns, setVisibleAccountColumns] = useState<Record<AccountColumnKey, boolean>>({
+    username: true, first_name: true, last_name: true, email: true, roles: true, organization: true, linked_accounts: true, status: true
+  });
+  const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [accountOffset, setAccountOffset] = useState(0);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [section, setSection] = useState<Section>("overview");
@@ -112,10 +150,12 @@ export default function Home() {
     .filter((account) => {
       const roles = [...account.platform_roles, ...account.memberships.flatMap((membership) => membership.roles)];
       const query = accountSearch.trim().toLowerCase();
-      if (query && ![account.user_id, account.username, account.first_name, account.last_name, account.email ?? ""].some((value) => value.toLowerCase().includes(query))) return false;
+      const status = account.archived_at ? "archived" : account.is_active ? "active" : "inactive";
+      const searchableValues = [account.user_id, account.username, account.first_name, account.last_name, `${account.first_name} ${account.last_name}`, account.email ?? "", ...roles, ...account.memberships.map((membership) => membership.tenant_name), ...account.linked_accounts, status];
+      if (query && !searchableValues.some((value) => value.toLowerCase().includes(query))) return false;
       if (accountRoleFilter && !roles.includes(accountRoleFilter)) return false;
       if (accountStatusFilter === "active" && !account.is_active) return false;
-      if (accountStatusFilter === "archived" && account.is_active) return false;
+      if (accountStatusFilter === "archived" && !account.archived_at) return false;
       return true;
     })
     .map((account) => ({
@@ -129,18 +169,23 @@ export default function Home() {
       linked_accounts: account.linked_accounts,
       is_active: account.is_active,
       archived_at: account.archived_at
-    }));
+    }))
+    .sort((left, right) => {
+      const result = accountSortValue(left, accountSortBy).localeCompare(accountSortValue(right, accountSortBy));
+      return accountSortOrder === "asc" ? result : -result;
+    });
   const visibleAccountRows = membershipTenantId === "all"
     ? allOrganizationRows.slice(accountOffset, accountOffset + 20)
     : (accountTable?.items ?? []).map((account) => ({
       ...account,
       organization_name: tenants.find((tenant) => tenant.id === membershipTenantId)?.name ?? "—",
-      archived_at: null as string | null
+      archived_at: account.archived_at
     }));
   const visibleAccountTotal = membershipTenantId === "all" ? allOrganizationRows.length : accountTable?.total ?? 0;
   const availableAccountRoles = [...new Set(membershipTenantId === "all"
     ? allOrganizationRows.flatMap((account) => account.role_codes)
     : tenantAccounts.flatMap((account) => account.role_codes))].sort();
+  const visibleAccountColumnCount = ACCOUNT_COLUMNS.filter((column) => visibleAccountColumns[column.key]).length;
   useEffect(() => {
     let active = true;
     async function initialize() {
@@ -256,6 +301,8 @@ export default function Home() {
     if (accountSearch.trim()) params.set("search", accountSearch.trim());
     if (accountRoleFilter) params.set("role_code", accountRoleFilter);
     params.set("account_status", accountStatusFilter);
+    params.set("sort_by", accountSortBy);
+    params.set("sort_order", accountSortOrder);
     fetch(`/api/v1/tenants/${membershipTenantId}/accounts/table?${params}`, { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error(await readError(response));
@@ -266,7 +313,7 @@ export default function Home() {
         if (active) setError(cause instanceof Error ? cause.message : "Could not load the account table.");
       });
     return () => { active = false; };
-  }, [canManageAccounts, section, membershipTenantId, accountSearch, accountRoleFilter, accountStatusFilter, accountOffset, tenantAccounts]);
+  }, [canManageAccounts, section, membershipTenantId, accountSearch, accountRoleFilter, accountStatusFilter, accountSortBy, accountSortOrder, accountOffset, tenantAccounts]);
 
   async function reloadAdminData() {
     const [tenantResponse, accountResponse, archiveResponse] = await Promise.all([
@@ -767,22 +814,22 @@ export default function Home() {
 
           {canManageAccounts && (
             <section className="panel" hidden={section !== "accounts"}>
-              <div className="section-heading"><div><h2>Accounts</h2></div><button type="button" className="button button-quiet button-small filter-toggle" aria-label={filtersOpen ? "Hide account filters" : "Show account filters"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M3 4h14l-5.5 6.3v4.4l-3 1.5v-5.9L3 4Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /></svg><span>Filters</span></button></div>
+              <div className="section-heading"><div><h2>Accounts</h2></div></div>
               <p className="muted form-intro">
                 {isAdmin ? "View all deployment accounts or choose one organization to narrow the list." : selectedTenantRoles.includes("operator") ? "You can manage accounts in your assigned organization." : "You can manage Parent and Student accounts in your assigned organization."}
               </p>
-              <label className="standalone-label">Organization
-                <select value={membershipTenantId} onChange={(event) => { setMembershipTenantId(event.target.value); setAccountOffset(0); }}>
-                  <option value="">Choose organization</option>
-                  {isAdmin && <option value="all">All organizations</option>}
-                  {tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}
-                </select>
-              </label>
-              {(isAdmin || selectedTenantRoles.includes("operator") || selectedTenantRoles.includes("teacher")) && (
-                <div className="account-create-action">
+              <div className="account-toolbar">
+                <label>Organization
+                  <select value={membershipTenantId} onChange={(event) => { setMembershipTenantId(event.target.value); setAccountOffset(0); }}>
+                    <option value="">Choose organization</option>
+                    {isAdmin && <option value="all">All organizations</option>}
+                    {tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}
+                  </select>
+                </label>
+                {(isAdmin || selectedTenantRoles.includes("operator") || selectedTenantRoles.includes("teacher")) && (
                   <button type="button" className="button" onClick={() => setTenantCreateOpen((open) => !open)}>{tenantCreateOpen ? "Close new account" : "New account"}</button>
-                </div>
-              )}
+                )}
+              </div>
               {isAdmin && tenantCreateOpen && (
                 <form className="form-grid admin-form account-create-form" onSubmit={handleProvision}>
                   <label>Username<input required minLength={3} maxLength={80} value={newUsername} onChange={(event) => setNewUsername(event.target.value)} /></label>
@@ -810,10 +857,10 @@ export default function Home() {
                   <div className="form-actions"><button type="submit" className="button" disabled={busy || !tenantNewRoles.length}>{busy ? "Working…" : "Create account"}</button></div>
                 </form>
               )}
-              {membershipTenantId && filtersOpen && (
+              {membershipTenantId && (
                 <div className="account-filters">
                   <label>Search accounts
-                    <input placeholder="Username, name, email, or ID" value={accountSearch} onChange={(event) => { setAccountSearch(event.target.value); setAccountOffset(0); }} />
+                    <input placeholder="Search all account fields" value={accountSearch} onChange={(event) => { setAccountSearch(event.target.value); setAccountOffset(0); }} />
                   </label>
                   <label>Filter by role
                     <select value={accountRoleFilter} onChange={(event) => { setAccountRoleFilter(event.target.value); setAccountOffset(0); }}>
@@ -834,18 +881,14 @@ export default function Home() {
                 <>
                   <div className="table-scroll">
                     <table className="data-table">
-                      <thead><tr><th>Username</th><th>First name</th><th>Last name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Linked accounts</th><th>Status</th><th>Action</th></tr></thead>
+                      <thead>
+                        <tr><th className="column-header-tools" colSpan={visibleAccountColumnCount + 1}><div className="table-toolbar"><div className="column-menu-wrap"><button type="button" className="table-icon-link column-menu-trigger" aria-label="Choose visible account columns" title="Choose visible columns" aria-expanded={columnMenuOpen} onClick={() => setColumnMenuOpen((open) => !open)}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="2.4" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.6v2M10 15.4v2M17.4 10h-2M4.6 10h-2m12.6-5.2-1.4 1.4M6.2 13.8l-1.4 1.4m10.4 0-1.4-1.4m-7.6-7.6L4.8 4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></button>{columnMenuOpen && <div className="column-menu" role="group" aria-label="Visible account columns">{ACCOUNT_COLUMNS.map((column) => <label key={column.key}><input type="checkbox" checked={visibleAccountColumns[column.key]} disabled={visibleAccountColumns[column.key] && visibleAccountColumnCount === 1} onChange={() => setVisibleAccountColumns((current) => ({ ...current, [column.key]: !current[column.key] }))} />{column.label}</label>)}</div>}</div></div></th></tr>
+                        <tr>{ACCOUNT_COLUMNS.filter((column) => visibleAccountColumns[column.key]).map((column) => <th key={column.key} aria-sort={accountSortBy === column.key ? accountSortOrder === "asc" ? "ascending" : "descending" : "none"}><button type="button" className="sort-header" aria-label={`Sort by ${column.label}`} onClick={() => { if (accountSortBy === column.key) setAccountSortOrder((order) => order === "asc" ? "desc" : "asc"); else { setAccountSortBy(column.key); setAccountSortOrder("asc"); } setAccountOffset(0); }}>{column.label}<span aria-hidden="true">{accountSortBy === column.key ? accountSortOrder === "asc" ? "↑" : "↓" : "↕"}</span></button></th>)}<th>Action</th></tr>
+                      </thead>
                       <tbody>{visibleAccountRows.map((account) => (
                         <tr key={account.user_id}>
-                          <td>{account.username}</td>
-                          <td>{account.first_name}</td>
-                          <td>{account.last_name}</td>
-                          <td>{account.email ?? "—"}</td>
-                          <td>{account.role_codes.length ? account.role_codes.join(", ") : "No tenant role"}</td>
-                          <td>{account.organization_name}</td>
-                          <td>{account.linked_accounts.length ? account.linked_accounts.join(", ") : "—"}</td>
-                          <td><span className={`account-status-icon ${account.archived_at ? "archived" : account.is_active ? "active" : "inactive"}`} role="img" aria-label={account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"} title={account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none">{account.archived_at ? <><path d="M3.5 6h13v10.5h-13zM2.5 3.5h15V6h-15zM7.5 9.5h5" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /></> : account.is_active ? <><circle cx="10" cy="10" r="7.5" fill="currentColor" /><path d="m6.5 10 2.2 2.2 4.8-4.8" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></> : <><circle cx="10" cy="10" r="7.5" fill="currentColor" /><path d="M6.5 10h7" stroke="white" strokeWidth="1.8" strokeLinecap="round" /></>}</svg></span></td>
-                          <td>{account.is_active && <a className="table-icon-link" aria-label={`Edit ${account.username}`} title={`Edit ${account.username}`} href={`/accounts/edit/${account.user_id}${membershipTenantId === "all" ? "" : `?tenant_id=${membershipTenantId}`}`}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m12.8 3.2 4 4M4 16l2.7-.5L16 6.2a1.4 1.4 0 0 0-2-2l-9.3 9.3L4 16Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg></a>}</td>
+                          {ACCOUNT_COLUMNS.filter((column) => visibleAccountColumns[column.key]).map((column) => <td key={column.key}>{column.key === "username" ? account.username : column.key === "first_name" ? account.first_name : column.key === "last_name" ? account.last_name : column.key === "email" ? account.email ?? "—" : column.key === "roles" ? account.role_codes.length ? account.role_codes.join(", ") : "No role" : column.key === "organization" ? account.organization_name : column.key === "linked_accounts" ? account.linked_accounts.length ? account.linked_accounts.join(", ") : "—" : <AccountStatusIcon archivedAt={account.archived_at} isActive={account.is_active} />}</td>)}
+                          <td>{account.is_active && <AccountEditLink userId={account.user_id} username={account.username} tenantId={membershipTenantId} />}</td>
                         </tr>
                       ))}</tbody>
                     </table>

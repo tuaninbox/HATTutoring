@@ -100,8 +100,17 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .data-table th, .data-table td { border-bottom: 1px solid var(--line); padding: 12px 10px; vertical-align: top; font-size: 16px; }
 .data-table th { color: var(--muted); background: #f7faf8; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
 .data-table tr:hover td { background: #fbfdfb; }
-.filter-toggle { display: inline-flex; align-items: center; gap: 7px; }
-.filter-toggle svg { width: 16px; height: 16px; }
+.account-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin: 16px 0; }
+.account-toolbar > label { display: grid; gap: 7px; min-width: min(320px, 100%); color: #344842; font-size: 15px; font-weight: 700; }
+.column-header-tools { padding-block: 6px !important; }
+.table-toolbar { display: flex; justify-content: flex-end; margin: 0; }
+.column-menu-wrap { position: relative; }
+.column-menu-trigger { cursor: pointer; }
+.column-menu { position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; display: grid; gap: 8px; min-width: 180px; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: white; box-shadow: 0 8px 24px rgba(24, 43, 39, .12); }
+.column-menu label { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; font-weight: 500; }
+.column-menu input { width: 16px; height: 16px; }
+.sort-header { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.sort-header span { color: var(--green); font-size: 14px; }
 .table-icon-link { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 8px; color: var(--green); background: white; }
 .table-icon-link:hover { background: #f1f8f3; }
 .table-icon-link svg { width: 17px; height: 17px; }
@@ -147,5 +156,7 @@ footer span { padding: 0 7px; color: #b8c5be; }
   .section-nav button, .section-nav a { padding-inline: 9px; white-space: nowrap; }
   .role-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .account-filters { grid-template-columns: 1fr; }
+  .account-toolbar { align-items: stretch; flex-direction: column; }
+  .account-toolbar > label { min-width: 0; }
   .pagination-bar { align-items: flex-start; flex-direction: column; }
 }

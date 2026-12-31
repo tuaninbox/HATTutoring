@@ -52,8 +52,8 @@ from app.schemas import (
     TenantAccountSummary,
     TenantAccountTablePage,
     TenantSummary,
-    UpdateEmailRequest,
     UpdateAccountProfileRequest,
+    UpdateEmailRequest,
     UpdateManagedAccountRequest,
     UpdateTenantRequest,
     UpdateTimezoneRequest,
@@ -846,6 +846,7 @@ def list_tenant_accounts(
                 email=target.email,
                 role_codes=sorted(role_codes),
                 is_active=target.is_active,
+                archived_at=target.archived_at,
                 linked_accounts=linked_by_user.get(target.id, []),
             )
         )
@@ -861,6 +862,8 @@ def tenant_account_table(
     search: str | None = Query(default=None, max_length=120),
     role_code: str | None = Query(default=None, max_length=40),
     account_status: str = Query(default="all", pattern="^(all|active|archived)$"),
+    sort_by: str = Query(default="username", pattern="^(username|first_name|last_name|email|roles|organization|linked_accounts|status)$"),
+    sort_order: str = Query(default="asc", pattern="^(asc|desc)$"),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
     auth: AuthContext = Depends(require_auth),
@@ -906,6 +909,7 @@ def tenant_account_table(
                     email=target.email,
                     role_codes=sorted(target_roles),
                     is_active=False,
+                    archived_at=target.archived_at,
                     linked_accounts=linked_by_user.get(target.id, []),
                 )
             )
@@ -915,17 +919,44 @@ def tenant_account_table(
             accounts = [*active_accounts, *archived_accounts]
     if search and search.strip():
         query = search.strip().casefold()
+        tenant_uuid = parse_tenant_id(tenant_id)
+        tenant_name = db.scalar(select(Tenant.name).where(Tenant.id == tenant_uuid)) or ""
         accounts = [
             account
             for account in accounts
-            if query in str(account.user_id).casefold()
-            or query in account.username.casefold()
-            or query in account.first_name.casefold()
-            or query in account.last_name.casefold()
-            or (account.email is not None and query in account.email.casefold())
+            if any(
+                query in value.casefold()
+                for value in (
+                    str(account.user_id),
+                    account.username,
+                    account.first_name,
+                    account.last_name,
+                    f"{account.first_name} {account.last_name}",
+                    account.email or "",
+                    " ".join(account.role_codes),
+                    tenant_name,
+                    " ".join(account.linked_accounts),
+                    "archived" if account.archived_at else "active" if account.is_active else "inactive",
+                )
+            )
         ]
     if role_code:
         accounts = [account for account in accounts if role_code in account.role_codes]
+    tenant_uuid = parse_tenant_id(tenant_id)
+    tenant_name = db.scalar(select(Tenant.name).where(Tenant.id == tenant_uuid)) or ""
+    def account_sort_value(account: TenantAccountSummary) -> str:
+        values = {
+            "username": account.username,
+            "first_name": account.first_name,
+            "last_name": account.last_name,
+            "email": account.email or "",
+            "roles": ", ".join(account.role_codes),
+            "organization": tenant_name,
+            "linked_accounts": ", ".join(account.linked_accounts),
+            "status": "archived" if account.archived_at else "active" if account.is_active else "inactive",
+        }
+        return values[sort_by].casefold()
+    accounts.sort(key=account_sort_value, reverse=sort_order == "desc")
     total = len(accounts)
     return TenantAccountTablePage(
         items=accounts[offset : offset + limit],
@@ -1105,6 +1136,7 @@ def update_tenant_account(
         email=target.email,
         role_codes=sorted(target_roles),
         is_active=target.is_active,
+        archived_at=target.archived_at,
     )
 
 

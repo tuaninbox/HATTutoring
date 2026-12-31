@@ -165,6 +165,7 @@ class TenantAccountSummary(BaseModel):
     email: str | None
     role_codes: list[str]
     is_active: bool
+    archived_at: datetime | None = None
     linked_accounts: list[str] = Field(default_factory=list)
 
 
