@@ -469,6 +469,7 @@ export default function Home() {
       if (!response.ok) throw new Error(await readError(response));
       const updated = await response.json() as Tenant;
       setNotice(`Organization “${updated.name}” updated.`);
+      setEditTenantId("");
       await reloadAdminData();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Organization update failed.");
@@ -766,8 +767,18 @@ export default function Home() {
               </label>
               {(isAdmin || selectedTenantRoles.includes("operator") || selectedTenantRoles.includes("teacher")) && (
                 <div className="account-create-action">
-                  <button type="button" className="button" onClick={() => isAdmin ? setSection("administration") : setTenantCreateOpen((open) => !open)}>{tenantCreateOpen && !isAdmin ? "Close new account" : "New account"}</button>
+                  <button type="button" className="button" onClick={() => setTenantCreateOpen((open) => !open)}>{tenantCreateOpen ? "Close new account" : "New account"}</button>
                 </div>
+              )}
+              {isAdmin && tenantCreateOpen && (
+                <form className="form-grid admin-form account-create-form" onSubmit={handleProvision}>
+                  <label>Username<input required minLength={3} maxLength={80} value={newUsername} onChange={(event) => setNewUsername(event.target.value)} /></label>
+                  <label>Email <span className="optional">optional</span><input type="email" maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label>
+                  <label>Initial password<input required type="password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
+                  <label>Organization<select value={tenantId} onChange={(event) => { setTenantId(event.target.value); if (!event.target.value) setTenantRoles([]); }}><option value="">No organization</option>{tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}</select></label>
+                  <fieldset className="role-fieldset" disabled={!tenantId}><legend>Organization roles</legend>{(["operator", "teacher", "parent"] as const).map((role) => <label className="check-label" key={role}><input type="checkbox" checked={tenantRoles.includes(role)} onChange={(event) => setTenantRoles((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}</fieldset>
+                  <div className="form-actions"><button type="submit" className="button" disabled={busy}>{busy ? "Working…" : "Create account"}</button></div>
+                </form>
               )}
               {!isAdmin && tenantCreateOpen && membershipTenantId && (
                 <form className="form-grid admin-form account-create-form" onSubmit={handleCreateTenantAccount}>
@@ -821,65 +832,6 @@ export default function Home() {
                   <div className="pagination-bar"><span>{accountTable.total} accounts</span><div><button type="button" className="button button-quiet button-small" disabled={accountOffset === 0} onClick={() => setAccountOffset((offset) => Math.max(0, offset - 20))}>Previous</button><span>Page {Math.floor(accountOffset / 20) + 1} of {Math.max(1, Math.ceil(accountTable.total / 20))}</span><button type="button" className="button button-quiet button-small" disabled={accountOffset + 20 >= accountTable.total} onClick={() => setAccountOffset((offset) => offset + 20)}>Next</button></div></div>
                 </>
               )}
-              {(isAdmin || selectedTenantRoles.includes("operator")) && membershipTenantId && (
-                <>
-                  <div className="settings-divider" />
-                  <h3 className="subheading">Create a linked Student account</h3>
-                  <p className="muted form-intro">Choose an existing Parent account. Creating the Student login, student profile, guardian link, and Student role happens together.</p>
-                  <form className="form-grid admin-form" onSubmit={handleProvisionLinkedStudent}>
-                    <label>Parent account
-                      <select required value={linkParentUserId} onChange={(event) => setLinkParentUserId(event.target.value)}>
-                        <option value="">Choose Parent</option>
-                        {tenantAccounts.filter((account) => account.role_codes.includes("parent")).map((account) => <option key={account.user_id} value={account.user_id}>{account.username}</option>)}
-                      </select>
-                    </label>
-                    <label>Student username
-                      <input required autoComplete="off" minLength={3} maxLength={80} value={studentUsername} onChange={(event) => setStudentUsername(event.target.value)} />
-                    </label>
-                    <label>Student email <span className="optional">optional</span>
-                      <input type="email" autoComplete="email" maxLength={254} value={studentEmail} onChange={(event) => setStudentEmail(event.target.value)} />
-                    </label>
-                    <label>Initial password
-                      <input required type="password" autoComplete="new-password" minLength={12} maxLength={128} value={studentPassword} onChange={(event) => setStudentPassword(event.target.value)} />
-                    </label>
-                    <label>Year level <span className="optional">optional</span>
-                      <input type="number" min={1} max={12} value={studentYearLevel} onChange={(event) => setStudentYearLevel(event.target.value)} />
-                    </label>
-                    <label>Consent version
-                      <input required maxLength={64} value={linkConsentVersion} onChange={(event) => setLinkConsentVersion(event.target.value)} />
-                    </label>
-                    <label className="check-label guardian-attestation">
-                      <input type="checkbox" checked={guardianVerificationAttested} onChange={(event) => setGuardianVerificationAttested(event.target.checked)} />
-                      <span>I verified the guardian contact, recorded the guardian’s acceptance and relationship confirmation, and recorded consent for this version.</span>
-                    </label>
-                    <div className="form-actions"><button className="button" type="submit" disabled={busy || !linkParentUserId || !guardianVerificationAttested}>{busy ? "Working…" : "Create and link Student"}</button></div>
-                  </form>
-                  <div className="settings-divider" />
-                  <h3 className="subheading">Link existing accounts</h3>
-                  <form className="form-grid admin-form" onSubmit={handleGuardianLink}>
-                    <label>Parent account
-                      <select required value={linkParentUserId} onChange={(event) => setLinkParentUserId(event.target.value)}>
-                        <option value="">Choose Parent</option>
-                        {tenantAccounts.filter((account) => account.role_codes.includes("parent")).map((account) => <option key={account.user_id} value={account.user_id}>{account.username}</option>)}
-                      </select>
-                    </label>
-                    <label>Student account
-                      <select required value={linkStudentUserId} onChange={(event) => setLinkStudentUserId(event.target.value)}>
-                        <option value="">Choose Student account</option>
-                        {tenantAccounts.filter((account) => account.user_id !== linkParentUserId && !account.role_codes.some((role) => ["operator", "teacher", "parent"].includes(role))).map((account) => <option key={account.user_id} value={account.user_id}>{account.username}{account.role_codes.includes("student") ? " · Student" : " · not yet a student"}</option>)}
-                      </select>
-                    </label>
-                    <label>Consent version
-                      <input required maxLength={64} value={linkConsentVersion} onChange={(event) => setLinkConsentVersion(event.target.value)} />
-                    </label>
-                    <label className="check-label guardian-attestation">
-                      <input type="checkbox" checked={guardianVerificationAttested} onChange={(event) => setGuardianVerificationAttested(event.target.checked)} />
-                      <span>I verified the guardian contact, recorded the guardian’s acceptance and relationship confirmation, and recorded consent for this version.</span>
-                    </label>
-                    <div className="form-actions"><button className="button" type="submit" disabled={busy || !linkParentUserId || !linkStudentUserId || !guardianVerificationAttested}>{busy ? "Working…" : "Link accounts"}</button></div>
-                  </form>
-                </>
-              )}
             </section>
           )}
 
@@ -901,7 +853,12 @@ export default function Home() {
                   <table className="data-table">
                     <thead><tr><th>Organization ID</th><th>Name</th><th>Slug</th><th>Action</th></tr></thead>
                     <tbody>{tenants.map((tenant) => (
-                      <tr key={tenant.id}><td className="id-cell">{tenant.id}</td><td>{tenant.name}</td><td>{tenant.slug}</td><td><button type="button" className="button button-quiet button-small" onClick={() => { setEditTenantId(tenant.id); setEditTenantName(tenant.name); setEditTenantSlug(tenant.slug); }}>Edit</button></td></tr>
+                      <tr key={tenant.id}>
+                        <td className="id-cell">{tenant.id}</td>
+                        <td>{editTenantId === tenant.id ? <input aria-label="Organization name" required maxLength={160} value={editTenantName} onChange={(event) => setEditTenantName(event.target.value)} /> : tenant.name}</td>
+                        <td>{editTenantId === tenant.id ? <input aria-label="Organization slug" required minLength={2} maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={editTenantSlug} onChange={(event) => setEditTenantSlug(event.target.value)} /> : tenant.slug}</td>
+                        <td>{editTenantId === tenant.id ? <form className="account-row-actions" onSubmit={handleUpdateTenant}><button type="submit" className="button button-small" disabled={busy}>{busy ? "Saving…" : "Save"}</button><button type="button" className="button button-quiet button-small" onClick={() => setEditTenantId("")}>Cancel</button></form> : <button type="button" className="button button-quiet button-small" onClick={() => { setEditTenantId(tenant.id); setEditTenantName(tenant.name); setEditTenantSlug(tenant.slug); }}>Edit</button>}</td>
+                      </tr>
                     ))}</tbody>
                   </table>
                 </div>
@@ -923,86 +880,6 @@ export default function Home() {
                 </form>
               </section>
 
-              <section className="panel">
-                <div className="section-heading"><div><p className="eyebrow">Administration</p><h2>Provision an account</h2></div></div>
-                <p className="muted form-intro">Create an account with an initial password. Assign a tenant and one or more supported roles now, or update access below.</p>
-                <form className="form-grid admin-form" onSubmit={handleProvision}>
-                  <label>Username
-                    <input autoComplete="off" minLength={3} maxLength={80} required value={newUsername} onChange={(event) => setNewUsername(event.target.value)} />
-                  </label>
-                  <label>Email address <span className="optional">optional</span>
-                    <input type="email" autoComplete="email" maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} />
-                  </label>
-                  <label>Initial password
-                    <input autoComplete="new-password" type="password" minLength={12} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />
-                    <small>At least 12 characters. Share it securely with the account holder.</small>
-                  </label>
-                  <label>Tenant
-                    <select value={tenantId} onChange={(event) => { setTenantId(event.target.value); if (!event.target.value) setTenantRoles([]); }}>
-                      <option value="">No tenant</option>
-                      {tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}
-                    </select>
-                  </label>
-                  <fieldset className="role-fieldset" disabled={!tenantId}>
-                    <legend>Tenant roles</legend>
-                    {(["operator", "teacher", "parent"] as const).map((role) => (
-                      <label className="check-label" key={role}>
-                        <input type="checkbox" checked={tenantRoles.includes(role)} onChange={(event) => setTenantRoles((current) => event.target.checked ? [...current, role] : current.filter((item) => item !== role))} />
-                        <span>{role[0].toUpperCase() + role.slice(1)}</span>
-                      </label>
-                    ))}
-                    <small>Parent accounts can be created now. Student accounts require a verified guardian relationship and consent workflow before activation.</small>
-                  </fieldset>
-                  <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Create account"}</button></div>
-                </form>
-              </section>
-
-              <section className="panel">
-                <div className="section-heading"><div><p className="eyebrow">Organization settings</p><h2>Edit organization</h2></div></div>
-                <form className="form-grid admin-form" onSubmit={handleUpdateTenant}>
-                  <label>Organization
-                    <select required value={editTenantId} onChange={(event) => {
-                      const selected = tenants.find((tenant) => tenant.id === event.target.value);
-                      setEditTenantId(event.target.value);
-                      setEditTenantName(selected?.name ?? "");
-                      setEditTenantSlug(selected?.slug ?? "");
-                    }}>
-                      <option value="">Choose organization</option>
-                      {tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}
-                    </select>
-                  </label>
-                  <label>Name
-                    <input required maxLength={160} disabled={!editTenantId} value={editTenantName} onChange={(event) => setEditTenantName(event.target.value)} />
-                  </label>
-                  <label>Slug
-                    <input required minLength={2} maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" disabled={!editTenantId} value={editTenantSlug} onChange={(event) => setEditTenantSlug(event.target.value)} />
-                  </label>
-                  <div className="form-actions"><button className="button" type="submit" disabled={busy || !editTenantId}>{busy ? "Working…" : "Save organization"}</button></div>
-                </form>
-              </section>
-
-              <section className="panel">
-                <div className="section-heading"><div><p className="eyebrow">Accounts</p><h2>Manage accounts</h2></div></div>
-                {accounts.length ? <ul className="admin-list">{accounts.map((account) => (
-                  <li key={account.user_id}>
-                    <div><strong>{account.username}</strong><small>{account.email ? `${account.email} · ` : ""}{account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</small></div>
-                    <div className="account-row-actions">
-                      {account.is_active && <a className="button button-quiet button-small" href={`/accounts/edit/${account.user_id}`}>Edit</a>}
-                      {account.is_active && account.user_id !== user.user_id && <button className="button button-danger button-small" onClick={() => void archiveAccount(account)} disabled={busy}>Archive</button>}
-                    </div>
-                  </li>
-                ))}</ul> : <p className="empty">No accounts found.</p>}
-              </section>
-
-              <section className="panel">
-                <div className="section-heading"><div><p className="eyebrow">Recovery</p><h2>Archived accounts</h2></div></div>
-                {archives.length ? <ul className="admin-list">{archives.map((archive) => (
-                  <li key={archive.archive_id}>
-                    <div><strong>{archive.username ?? "Unavailable account"}</strong><small>Can restore until {new Date(archive.purge_after).toLocaleDateString(undefined, { timeZone: user.timezone })}</small></div>
-                    <button className="button button-small" onClick={() => void restoreArchive(archive)} disabled={busy || !archive.user_id}>Restore</button>
-                  </li>
-                ))}</ul> : <p className="empty">There are no restorable accounts.</p>}
-              </section>
             </>
           )}
 
