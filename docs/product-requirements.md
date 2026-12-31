@@ -16,9 +16,7 @@ The application must support multiple tenant organizations within a deployment. 
 
 ## Signed-In Application Shell and Overview
 
-Every authenticated page uses the same primary navigation, in this order: **Overview**, **Accounts**, **Administration**. The navigation remains consistent as the user moves through the application. Role-based authorization determines which data and actions each section can show; having a menu item never grants access by itself.
-
-All three entries remain in the signed-in navigation for every user. A section shows only controls and information permitted for that user's role and tenant scope; when a section has no permitted actions, show a clear access-limited state instead of exposing another role's data.
+Admin, Operator, and Teacher pages use the same primary navigation, in this order: **Overview**, **Accounts**, **Administration**. Parent and Student pages show the role-specific welcome section without staff account-management navigation. The top-right signed-in user menu remains available to every role. Navigation visibility never grants access by itself; FastAPI continues to authorize every data request and action.
 
 The Overview presents a concise summary of:
 
@@ -32,9 +30,10 @@ These navigation and Overview rules apply to all future UI work. Any change that
 
 ### Accounts and Administration screens
 
-- **Accounts** displays a paginated table with account ID, name, email, roles, organization, and an Edit action for each account the current user may manage. Filters cover account ID/name/email, role, organization, and account status. Filtering and pagination are server-side and must preserve authorization scope.
-- Admins can list all accounts across the deployment. Operators can list accounts in assigned organizations. Teachers can list Parent and Student accounts in their authorized tenant scope. Parents and Students can see only their own account in the general Accounts table; linked-child account workflows remain relationship-scoped.
-- The Accounts page provides a **New account** action only where the user's role permits account creation. Parent creation and linked-student workflows follow their respective authorization and guardian-consent requirements.
+- **Accounts** provides an organization selector and a server-paginated list showing account ID, name, email, roles, organization, status, and one Edit action per account. Search, role, and status filters and pagination are server-side and preserve authorization scope. Admins can select any organization; Operators see assigned organizations; Teachers see only permitted Parent/Student accounts. Parent and Student self-service remains in Settings.
+- The Accounts page has separate **New account**, **Create a linked Student account**, and **Link existing accounts** sections where the user's role permits each workflow. Admins and Operators can create/link Students only after recording guardian verification, acceptance, relationship confirmation, and consent. Teachers can manage permitted Parent/Student accounts but cannot create or activate guardian links.
+- Account rows contain no inline edit form or separate account-to-edit selector. Clicking **Edit** opens a dedicated account page with the details the caller may view and edit. Admins editing a deployment-wide account can select any organization where it has a membership. Staff may edit usernames and permitted tenant roles there. Email and password remain owner-managed in Settings; both changes require current-password verification.
+- Editing a Parent account displays a **Link student account** section for Admins and Operators. It lists eligible accounts in the same organization and records the required guardian attestation before linking. The account list and linking options remain tenant-scoped.
 - **Administration** displays organizations in a table with an Edit action for each organization the user is authorized to administer. Admins can see and edit all organizations and have an **Add organization** action. Other roles see only organization information and actions allowed by their permissions.
 
 ### Signed-in user menu and timezone
@@ -42,7 +41,7 @@ These navigation and Overview rules apply to all future UI work. Any change that
 - The top-right corner of every authenticated page shows the signed-in user's name as a clickable menu trigger. The menu contains **Settings** and **Log out**.
 - Settings shows the user's own account details and self-service edit controls. Email and password changes require current-password verification. Other profile preferences follow their own validation rules.
 - Settings includes a timezone preference selected from supported IANA timezone identifiers. Display dates and times in that timezone across the application. Store timestamps in UTC; changing the preference changes presentation only.
-- Keep the navigation, user menu, settings behavior, and page layout consistent across authenticated pages.
+- Keep the staff navigation, user menu, settings behavior, and page layout consistent across authenticated pages. Parent and Student welcome pages retain the same user menu and Settings behavior.
 
 ## User Types
 
