@@ -105,6 +105,36 @@ export default function Home() {
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
   const canManageAccounts = isAdmin || Boolean(user?.memberships.some((membership) => membership.roles.includes("operator") || membership.roles.includes("teacher")));
   const selectedTenantRoles = user?.memberships.find((membership) => membership.tenant_id === membershipTenantId)?.roles ?? [];
+  const allOrganizationRows = accounts
+    .filter((account) => {
+      const roles = [...account.platform_roles, ...account.memberships.flatMap((membership) => membership.roles)];
+      const query = accountSearch.trim().toLowerCase();
+      if (query && ![account.user_id, account.username, account.email ?? ""].some((value) => value.toLowerCase().includes(query))) return false;
+      if (accountRoleFilter && !roles.includes(accountRoleFilter)) return false;
+      if (accountStatusFilter === "active" && !account.is_active) return false;
+      if (accountStatusFilter === "archived" && account.is_active) return false;
+      return true;
+    })
+    .map((account) => ({
+      user_id: account.user_id,
+      username: account.username,
+      email: account.email,
+      role_codes: [...account.platform_roles, ...account.memberships.flatMap((membership) => membership.roles)],
+      organization_name: account.memberships.map((membership) => membership.tenant_name).join(", ") || "—",
+      is_active: account.is_active,
+      archived_at: account.archived_at
+    }));
+  const visibleAccountRows = membershipTenantId === "all"
+    ? allOrganizationRows.slice(accountOffset, accountOffset + 20)
+    : (accountTable?.items ?? []).map((account) => ({
+      ...account,
+      organization_name: tenants.find((tenant) => tenant.id === membershipTenantId)?.name ?? "—",
+      archived_at: null as string | null
+    }));
+  const visibleAccountTotal = membershipTenantId === "all" ? allOrganizationRows.length : accountTable?.total ?? 0;
+  const availableAccountRoles = [...new Set(membershipTenantId === "all"
+    ? allOrganizationRows.flatMap((account) => account.role_codes)
+    : tenantAccounts.flatMap((account) => account.role_codes))].sort();
   useEffect(() => {
     let active = true;
     async function initialize() {
@@ -161,8 +191,8 @@ export default function Home() {
           setAccounts(accountItems);
           setArchives(archiveItems);
         }
-        if (!tenantItems.some((tenant) => tenant.id === membershipTenantId)) {
-          setMembershipTenantId(tenantItems[0]?.id ?? "");
+        if (membershipTenantId !== "all" && !tenantItems.some((tenant) => tenant.id === membershipTenantId)) {
+          setMembershipTenantId(isAdmin ? "all" : tenantItems[0]?.id ?? "");
         }
       } catch (cause) {
         if (active) setError(cause instanceof Error ? cause.message : "Could not load administration data.");
@@ -188,7 +218,7 @@ export default function Home() {
   }, [user?.user_id]);
 
   useEffect(() => {
-    if (!canManageAccounts || section !== "accounts" || !membershipTenantId) {
+    if (!canManageAccounts || section !== "accounts" || !membershipTenantId || membershipTenantId === "all") {
       setTenantAccounts([]);
       return;
     }
@@ -209,7 +239,7 @@ export default function Home() {
   }, [canManageAccounts, section, membershipTenantId]);
 
   useEffect(() => {
-    if (!canManageAccounts || section !== "accounts" || !membershipTenantId) {
+    if (!canManageAccounts || section !== "accounts" || !membershipTenantId || membershipTenantId === "all") {
       setAccountTable(null);
       return;
     }
@@ -759,11 +789,12 @@ export default function Home() {
             <section className="panel" hidden={section !== "accounts"}>
               <div className="section-heading"><div><p className="eyebrow">Scoped account management</p><h2>Accounts</h2></div></div>
               <p className="muted form-intro">
-                {isAdmin ? "Choose any tenant to view and manage its accounts." : selectedTenantRoles.includes("operator") ? "You can manage accounts in your assigned organization." : "You can manage Parent and Student accounts in your assigned organization."}
+                {isAdmin ? "View all deployment accounts or choose one organization to narrow the list." : selectedTenantRoles.includes("operator") ? "You can manage accounts in your assigned organization." : "You can manage Parent and Student accounts in your assigned organization."}
               </p>
               <label className="standalone-label">Organization
                 <select value={membershipTenantId} onChange={(event) => { setMembershipTenantId(event.target.value); setAccountOffset(0); }}>
                   <option value="">Choose organization</option>
+                  {isAdmin && <option value="all">All organizations</option>}
                   {tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}
                 </select>
               </label>
@@ -801,7 +832,7 @@ export default function Home() {
                   <label>Filter by role
                     <select value={accountRoleFilter} onChange={(event) => { setAccountRoleFilter(event.target.value); setAccountOffset(0); }}>
                       <option value="">All visible roles</option>
-                      {[...new Set(tenantAccounts.flatMap((account) => account.role_codes))].sort().map((role) => <option key={role} value={role}>{role[0].toUpperCase() + role.slice(1)}</option>)}
+                      {availableAccountRoles.map((role) => <option key={role} value={role}>{role[0].toUpperCase() + role.slice(1)}</option>)}
                     </select>
                   </label>
                   <label>Filter by status
@@ -811,44 +842,29 @@ export default function Home() {
                   </label>
                 </div>
               )}
-              {membershipTenantId && !accountTable ? <p className="empty">Loading accounts…</p> : accountTable?.total === 0 ? (
+              {membershipTenantId && membershipTenantId !== "all" && !accountTable ? <p className="empty">Loading accounts…</p> : visibleAccountTotal === 0 ? (
                 <p className="empty">No accounts match these filters.</p>
-              ) : membershipTenantId && accountTable && (
+              ) : membershipTenantId && (membershipTenantId === "all" || accountTable) && (
                 <>
                   <div className="table-scroll">
                     <table className="data-table">
                       <thead><tr><th>Account ID</th><th>Name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Status</th><th>Action</th></tr></thead>
-                      <tbody>{accountTable.items.map((account) => (
+                      <tbody>{visibleAccountRows.map((account) => (
                         <tr key={account.user_id}>
                           <td className="id-cell">{account.user_id}</td>
                           <td>{account.username}</td>
                           <td>{account.email ?? "—"}</td>
                           <td>{account.role_codes.length ? account.role_codes.join(", ") : "No tenant role"}</td>
-                          <td>{tenants.find((tenant) => tenant.id === membershipTenantId)?.name ?? "—"}</td>
-                          <td>{account.is_active ? "Active" : "Archived"}</td>
-                          <td>{account.is_active && <a className="button button-quiet button-small" href={`/accounts/edit/${account.user_id}?tenant_id=${membershipTenantId}`}>Edit</a>}</td>
+                          <td>{account.organization_name}</td>
+                          <td>{account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</td>
+                          <td>{account.is_active && <a className="button button-quiet button-small" href={`/accounts/edit/${account.user_id}${membershipTenantId === "all" ? "" : `?tenant_id=${membershipTenantId}`}`}>Edit</a>}</td>
                         </tr>
                       ))}</tbody>
                     </table>
                   </div>
-                  <div className="pagination-bar"><span>{accountTable.total} accounts</span><div><button type="button" className="button button-quiet button-small" disabled={accountOffset === 0} onClick={() => setAccountOffset((offset) => Math.max(0, offset - 20))}>Previous</button><span>Page {Math.floor(accountOffset / 20) + 1} of {Math.max(1, Math.ceil(accountTable.total / 20))}</span><button type="button" className="button button-quiet button-small" disabled={accountOffset + 20 >= accountTable.total} onClick={() => setAccountOffset((offset) => offset + 20)}>Next</button></div></div>
+                  <div className="pagination-bar"><span>{visibleAccountTotal} accounts</span><div><button type="button" className="button button-quiet button-small" disabled={accountOffset === 0} onClick={() => setAccountOffset((offset) => Math.max(0, offset - 20))}>Previous</button><span>Page {Math.floor(accountOffset / 20) + 1} of {Math.max(1, Math.ceil(visibleAccountTotal / 20))}</span><button type="button" className="button button-quiet button-small" disabled={accountOffset + 20 >= visibleAccountTotal} onClick={() => setAccountOffset((offset) => offset + 20)}>Next</button></div></div>
                 </>
               )}
-              {isAdmin && <>
-                <div className="settings-divider" />
-                <div className="section-heading"><div><p className="eyebrow">Deployment-wide access</p><h3>All accounts</h3></div></div>
-                <p className="muted form-intro">Admin access includes platform accounts and accounts outside the selected organization.</p>
-                {accounts.length ? <div className="table-scroll"><table className="data-table">
-                  <thead><tr><th>Account ID</th><th>Name</th><th>Email</th><th>Platform roles</th><th>Organizations</th><th>Status</th><th>Action</th></tr></thead>
-                  <tbody>{accounts.map((account) => <tr key={account.user_id}>
-                    <td className="id-cell">{account.user_id}</td><td>{account.username}</td><td>{account.email ?? "—"}</td>
-                    <td>{account.platform_roles.length ? account.platform_roles.join(", ") : "—"}</td>
-                    <td>{account.memberships.map((membership) => membership.tenant_name).join(", ") || "—"}</td>
-                    <td>{account.archived_at ? "Archived" : account.is_active ? "Active" : "Inactive"}</td>
-                    <td>{account.is_active && <a className="button button-quiet button-small" href={`/accounts/edit/${account.user_id}`}>Edit</a>}</td>
-                  </tr>)}</tbody>
-                </table></div> : <p className="empty">No accounts found.</p>}
-              </>}
             </section>
           )}
 
