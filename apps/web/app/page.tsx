@@ -699,10 +699,17 @@ export default function Home() {
     <main className="shell">
       <header className="topbar">
         <a className="brand" href="/" aria-label="AI Tutor home">AI Tutor</a>
+        {canManageAccounts && (
+          <nav className="section-nav" aria-label="Account sections">
+            <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
+            <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>
+            <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Organizations</button>
+          </nav>
+        )}
         {user && (
           <div className="user-menu-wrap">
             <button type="button" className="user-menu-trigger" aria-haspopup="menu" aria-expanded={userMenuOpen} onClick={() => setUserMenuOpen((open) => !open)}>
-              {user.username}<span aria-hidden="true">⌄</span>
+              {user.username}<svg className="user-menu-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
             </button>
             {userMenuOpen && (
               <div className="user-menu" role="menu">
@@ -726,14 +733,6 @@ export default function Home() {
               </div>
             </section>
           )}
-          {canManageAccounts && (
-            <nav className="section-nav" aria-label="Account sections">
-              <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
-              <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>
-              <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Organizations</button>
-            </nav>
-          )}
-
           <section className="panel overview-panel" hidden={section !== "overview"}>
             <h2>Account and organization totals</h2>
             {!overview ? <p className="muted">Loading totals…</p> : (
@@ -882,8 +881,10 @@ export default function Home() {
                   <div className="table-scroll">
                     <table className="data-table">
                       <thead>
-                        <tr><th className="column-header-tools" colSpan={visibleAccountColumnCount + 1}><div className="table-toolbar"><div className="column-menu-wrap"><button type="button" className="table-icon-link column-menu-trigger" aria-label="Choose visible account columns" title="Choose visible columns" aria-expanded={columnMenuOpen} onClick={() => setColumnMenuOpen((open) => !open)}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="2.4" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.6v2M10 15.4v2M17.4 10h-2M4.6 10h-2m12.6-5.2-1.4 1.4M6.2 13.8l-1.4 1.4m10.4 0-1.4-1.4m-7.6-7.6L4.8 4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></button>{columnMenuOpen && <div className="column-menu" role="group" aria-label="Visible account columns">{ACCOUNT_COLUMNS.map((column) => <label key={column.key}><input type="checkbox" checked={visibleAccountColumns[column.key]} disabled={visibleAccountColumns[column.key] && visibleAccountColumnCount === 1} onChange={() => setVisibleAccountColumns((current) => ({ ...current, [column.key]: !current[column.key] }))} />{column.label}</label>)}</div>}</div></div></th></tr>
-                        <tr>{ACCOUNT_COLUMNS.filter((column) => visibleAccountColumns[column.key]).map((column) => <th key={column.key} aria-sort={accountSortBy === column.key ? accountSortOrder === "asc" ? "ascending" : "descending" : "none"}><button type="button" className="sort-header" aria-label={`Sort by ${column.label}`} onClick={() => { if (accountSortBy === column.key) setAccountSortOrder((order) => order === "asc" ? "desc" : "asc"); else { setAccountSortBy(column.key); setAccountSortOrder("asc"); } setAccountOffset(0); }}>{column.label}<span aria-hidden="true">{accountSortBy === column.key ? accountSortOrder === "asc" ? "↑" : "↓" : "↕"}</span></button></th>)}<th>Action</th></tr>
+                        <tr>
+                          {ACCOUNT_COLUMNS.filter((column) => visibleAccountColumns[column.key]).map((column) => <th key={column.key} aria-sort={accountSortBy === column.key ? accountSortOrder === "asc" ? "ascending" : "descending" : "none"}><button type="button" className="sort-header" aria-label={`Sort by ${column.label}`} onClick={() => { if (accountSortBy === column.key) setAccountSortOrder((order) => order === "asc" ? "desc" : "asc"); else { setAccountSortBy(column.key); setAccountSortOrder("asc"); } setAccountOffset(0); }}>{column.label}<span aria-hidden="true">{accountSortBy === column.key ? accountSortOrder === "asc" ? "↑" : "↓" : "↕"}</span></button></th>)}
+                          <th><div className="action-header">Action<div className="column-menu-wrap"><button type="button" className="table-icon-link column-menu-trigger" aria-label="Choose visible account columns" title="Choose visible columns" aria-expanded={columnMenuOpen} onClick={() => setColumnMenuOpen((open) => !open)}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="2.4" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.6v2M10 15.4v2M17.4 10h-2M4.6 10h-2m12.6-5.2-1.4 1.4M6.2 13.8l-1.4 1.4m10.4 0-1.4-1.4m-7.6-7.6L4.8 4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></button>{columnMenuOpen && <div className="column-menu" role="group" aria-label="Visible account columns">{ACCOUNT_COLUMNS.map((column) => <label key={column.key}><input type="checkbox" checked={visibleAccountColumns[column.key]} disabled={visibleAccountColumns[column.key] && visibleAccountColumnCount === 1} onChange={() => setVisibleAccountColumns((current) => ({ ...current, [column.key]: !current[column.key] }))} />{column.label}</label>)}</div>}</div></div></th>
+                        </tr>
                       </thead>
                       <tbody>{visibleAccountRows.map((account) => (
                         <tr key={account.user_id}>

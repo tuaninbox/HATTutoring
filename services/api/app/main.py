@@ -1919,15 +1919,16 @@ def linked_account_labels(
     if tenant_id is not None:
         query = query.where(ParentStudentLink.tenant_id == tenant_id)
     rows = db.execute(query).all()
-    labels: dict[UUID, list[str]] = {}
+    names_by_account: dict[UUID, dict[str, set[str]]] = {}
     for parent_id, parent_username, parent_first, parent_last, student_id, student_username, student_first, student_last in rows:
         parent_name = " ".join(part for part in (parent_first, parent_last) if part).strip() or parent_username
         student_name = " ".join(part for part in (student_first, student_last) if part).strip() or student_username
-        labels.setdefault(parent_id, []).append(f"Student: {student_name}")
-        labels.setdefault(student_id, []).append(f"Guardian: {parent_name}")
-    for account_id, account_labels in labels.items():
-        labels[account_id] = sorted(set(account_labels))
-    return labels
+        names_by_account.setdefault(parent_id, {}).setdefault("Student", set()).add(student_name)
+        names_by_account.setdefault(student_id, {}).setdefault("Guardian", set()).add(parent_name)
+    return {
+        account_id: [f"{relationship}: {', '.join(sorted(names))}" for relationship, names in sorted(relationships.items())]
+        for account_id, relationships in names_by_account.items()
+    }
 
 
 def user_has_platform_permission(db: Session, user_id: UUID, code: str) -> bool:

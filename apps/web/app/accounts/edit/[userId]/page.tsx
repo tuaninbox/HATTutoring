@@ -194,9 +194,14 @@ export default function EditAccountPage() {
     <main className="shell">
       <header className="topbar">
         <a className="brand" href="/">AI Tutor</a>
+        {canManageAccounts && <nav className="section-nav" aria-label="Account sections">
+          <a href="/?section=overview">Overview</a>
+          <a className="active" aria-current="page" href="/?section=accounts">Accounts</a>
+          <a href="/?section=administration">Organizations</a>
+        </nav>}
         {user && <div className="user-menu-wrap">
           <button type="button" className="user-menu-trigger" aria-haspopup="menu" aria-expanded={userMenuOpen} onClick={() => setUserMenuOpen((open) => !open)}>
-            {user.username}<span aria-hidden="true">⌄</span>
+            {user.username}<svg className="user-menu-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>
           {userMenuOpen && <div className="user-menu" role="menu">
             <a role="menuitem" href="/?section=settings">Settings</a>
@@ -204,11 +209,6 @@ export default function EditAccountPage() {
           </div>}
         </div>}
       </header>
-      {canManageAccounts && <nav className="section-nav" aria-label="Account sections">
-        <a href="/?section=overview">Overview</a>
-        <a className="active" aria-current="page" href="/?section=accounts">Accounts</a>
-        <a href="/?section=administration">Organizations</a>
-      </nav>}
       {loading ? <section className="panel status-panel">Loading account details…</section> : error && !account ? (
         <section className="panel"><p className="form-error" role="alert">{error}</p></section>
       ) : account && user ? (
