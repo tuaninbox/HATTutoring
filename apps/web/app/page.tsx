@@ -1173,7 +1173,8 @@ export default function Home() {
                 rows={auditEvents}
                 rowKey={(event) => event.id}
                 emptyMessage={auditError ? "" : "No audit events are available in your scope."}
-                minWidth={1300}
+                minWidth={0}
+                tableClassName="audit-data-table"
                 columns={[
                   { key: "created_at", label: "Date and time", value: (event) => event.created_at, render: (event) => new Date(event.created_at).toLocaleString() },
                   { key: "tenant_name", label: "Organization", value: (event) => event.tenant_name ?? "Deployment", render: (event) => event.tenant_name ?? "Deployment" },

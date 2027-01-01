@@ -122,13 +122,14 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .account-toolbar > label { display: grid; gap: 7px; min-width: min(320px, 100%); color: #344842; font-size: 15px; font-weight: 700; }
 .action-header { display: flex; align-items: center; justify-content: space-between; gap: 9px; text-transform: uppercase; }
 .column-menu-wrap { position: relative; }
-.table-options { position: relative; display: flex; justify-content: flex-end; margin: 8px 0 -8px; }
 .column-menu-trigger { cursor: pointer; }
 .column-menu { position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; display: grid; gap: 8px; min-width: 180px; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: white; box-shadow: 0 8px 24px rgba(24, 43, 39, .12); }
 .column-menu label { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; font-weight: 500; }
 .column-menu input { width: 16px; height: 16px; }
 .sort-header { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
 .sort-header span { color: var(--green); font-size: 14px; }
+.audit-data-table { table-layout: fixed; }
+.audit-data-table th, .audit-data-table td { overflow-wrap: anywhere; }
 .table-icon-link { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 8px; color: var(--green); background: white; }
 .table-icon-link:hover { background: #f1f8f3; }
 .table-icon-link svg { width: 17px; height: 17px; }

@@ -19,6 +19,7 @@ type Props<Row> = {
   actionLabel?: string;
   emptyMessage?: string;
   minWidth?: number;
+  tableClassName?: string;
 };
 
 function compareValues(left: string | number | null, right: string | number | null): number {
@@ -37,7 +38,8 @@ export function SelectableSortableTable<Row>({
   actions,
   actionLabel = "Action",
   emptyMessage = "No rows to show.",
-  minWidth = 700
+  minWidth = 700,
+  tableClassName = ""
 }: Props<Row>) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [visibleKeys, setVisibleKeys] = useState<string[]>(columns.map((column) => column.key));
@@ -122,15 +124,9 @@ export function SelectableSortableTable<Row>({
   }
 
   return <>
-    <div className="table-options" ref={menuRef}>
-      <button type="button" className="table-icon-link column-menu-trigger" aria-label="Choose visible table columns" title="Choose visible columns" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
-        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="2.4" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.6v2M10 15.4v2M17.4 10h-2M4.6 10h-2m12.6-5.2-1.4 1.4M6.2 13.8l-1.4 1.4m10.4 0-1.4-1.4m-7.6-7.6L4.8 4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
-      </button>
-      {menuOpen && <div className="column-menu" role="group" aria-label="Visible table columns">{columns.map((column) => <label key={column.key}><input type="checkbox" checked={visibleKeys.includes(column.key)} disabled={visibleKeys.includes(column.key) && visibleKeys.length === 1} onChange={() => toggleColumn(column.key)} />{column.label}</label>)}</div>}
-    </div>
-    <div className="table-scroll"><table className="data-table" style={{ minWidth }}>
-      <thead><tr>{visibleColumns.map((column) => <th key={column.key} aria-sort={sortKey === column.key ? sortOrder === "asc" ? "ascending" : "descending" : "none"}><button type="button" className="sort-header" aria-label={`Sort by ${column.label}`} onClick={() => sortColumn(column.key)}>{column.label}<span aria-hidden="true">{sortKey === column.key ? sortOrder === "asc" ? "↑" : "↓" : "↕"}</span></button></th>)}{actions && <th>{actionLabel}</th>}</tr></thead>
-      <tbody>{sortedRows.map((row) => <tr key={rowKey(row)}>{visibleColumns.map((column) => <td key={column.key}>{column.render(row)}</td>)}{actions && <td>{actions(row)}</td>}</tr>)}</tbody>
+    <div className="table-scroll"><table className={`data-table ${tableClassName}`} style={{ minWidth }}>
+      <thead><tr>{visibleColumns.map((column) => <th key={column.key} aria-sort={sortKey === column.key ? sortOrder === "asc" ? "ascending" : "descending" : "none"}><button type="button" className="sort-header" aria-label={`Sort by ${column.label}`} onClick={() => sortColumn(column.key)}>{column.label}<span aria-hidden="true">{sortKey === column.key ? sortOrder === "asc" ? "↑" : "↓" : "↕"}</span></button></th>)}<th><div className="action-header column-menu-wrap" ref={menuRef}>{actions ? actionLabel : null}<button type="button" className="table-icon-link column-menu-trigger" aria-label="Choose visible table columns" title="Choose visible columns" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="2.4" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.6v2M10 15.4v2M17.4 10h-2M4.6 10h-2m12.6-5.2-1.4 1.4M6.2 13.8l-1.4 1.4m10.4 0-1.4-1.4m-7.6-7.6L4.8 4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></button>{menuOpen && <div className="column-menu" role="group" aria-label="Visible table columns">{columns.map((column) => <label key={column.key}><input type="checkbox" checked={visibleKeys.includes(column.key)} disabled={visibleKeys.includes(column.key) && visibleKeys.length === 1} onChange={() => toggleColumn(column.key)} />{column.label}</label>)}</div>}</div></th></tr></thead>
+      <tbody>{sortedRows.map((row) => <tr key={rowKey(row)}>{visibleColumns.map((column) => <td key={column.key}>{column.render(row)}</td>)}<td>{actions ? actions(row) : null}</td></tr>)}</tbody>
     </table></div>
     {sortedRows.length === 0 && emptyMessage && <p className="empty">{emptyMessage}</p>}
   </>;
