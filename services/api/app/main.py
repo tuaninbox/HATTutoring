@@ -150,7 +150,7 @@ async def request_context(request: Request, call_next):
                         tenant_id = None
                 referrer_value = request.headers.get("referer")
                 sanitized_referrer = sanitize_referrer(referrer_value)
-                client_ip = request.client.host if request.client else None
+                client_ip = None
                 if settings.trust_proxy_client_ip:
                     forwarded_value = request.headers.get("x-forwarded-for", "").split(",", 1)[0].strip()
                     try:
@@ -418,6 +418,16 @@ def auth_me(
         memberships=memberships,
         can_manage_organizations=user_has_platform_permission(
             db, auth.user.id, "manage_tenant_all"
+        ),
+        can_view_audit=(
+            user_has_platform_permission(db, auth.user.id, "manage_account_all")
+            or any(
+                "operator" in membership.roles
+                and user_has_tenant_permission(
+                    db, auth.user.id, membership.tenant_id, "manage_account_tenant"
+                )
+                for membership in memberships
+            )
         ),
     )
 

@@ -6,7 +6,7 @@ import { ConfirmDialog } from "../../../ConfirmDialog";
 import { FeedbackToast } from "../../../FeedbackToast";
 
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
-type CurrentUser = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; platform_roles: string[]; memberships: Membership[]; can_manage_organizations: boolean };
+type CurrentUser = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; platform_roles: string[]; memberships: Membership[]; can_manage_organizations: boolean; can_view_audit: boolean };
 type Tenant = { id: string; name: string; slug: string };
 type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; copy_content_allowed: boolean; exercise_pdf_export_allowed: boolean; is_active: boolean; linked_accounts: string[] };
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
@@ -289,6 +289,7 @@ export default function EditAccountPage() {
           <a className="active" aria-current="page" href="/?section=accounts">Accounts</a>
           {user?.can_manage_organizations && <a href="/?section=organizations">Organizations</a>}
           {user?.can_manage_organizations && <a href="/?section=administration">Administration</a>}
+          {user?.can_view_audit && <a href="/?section=audit">Audit</a>}
         </nav>}
         {user && <div className="user-menu-wrap" ref={userMenuRef}>
           <button type="button" className="user-menu-trigger" aria-haspopup="menu" aria-expanded={userMenuOpen} onClick={() => setUserMenuOpen((open) => !open)}>

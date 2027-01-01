@@ -16,6 +16,7 @@ type CurrentUser = {
   platform_roles: string[];
   memberships: Membership[];
   can_manage_organizations: boolean;
+  can_view_audit: boolean;
 };
 type Tenant = { id: string; name: string; slug: string; archive_retention_days?: number };
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
@@ -286,7 +287,7 @@ export default function Home() {
         if (!active) return;
         const requestedSection = new URLSearchParams(window.location.search).get("section") as Section | null;
         if (requestedSection && ["overview", "accounts", "audit", "organizations", "administration", "settings"].includes(requestedSection)) {
-          const requestedAudit = requestedSection === "audit" && !current?.platform_roles.includes("admin") && !current?.memberships.some((membership) => membership.roles.includes("operator"));
+          const requestedAudit = requestedSection === "audit" && !current?.can_view_audit;
           const requestedAdminOnly = ["administration", "organizations"].includes(requestedSection) && !current?.can_manage_organizations;
           setSection(requestedAdminOnly || requestedAudit ? "overview" : requestedSection);
         }
@@ -1078,9 +1079,9 @@ export default function Home() {
           <nav className="section-nav" aria-label="Account sections">
             <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
             <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>
-            {(isAdmin || hasOperatorRole) && <button type="button" className={section === "audit" ? "active" : ""} aria-current={section === "audit" ? "page" : undefined} onClick={() => setSection("audit")}>Audit</button>}
             {user?.can_manage_organizations && <button type="button" className={section === "organizations" ? "active" : ""} aria-current={section === "organizations" ? "page" : undefined} onClick={() => setSection("organizations")}>Organizations</button>}
             {user?.can_manage_organizations && <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>}
+            {user?.can_view_audit && <button type="button" className={section === "audit" ? "active" : ""} aria-current={section === "audit" ? "page" : undefined} onClick={() => setSection("audit")}>Audit</button>}
           </nav>
         )}
         {user && (

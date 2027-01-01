@@ -360,6 +360,7 @@ class CurrentUserResponse(BaseModel):
     platform_roles: list[str]
     memberships: list[MembershipSummary]
     can_manage_organizations: bool = False
+    can_view_audit: bool = False
 
 
 class OverviewResponse(BaseModel):

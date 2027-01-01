@@ -73,6 +73,9 @@ proxy forwarding, provide verified-email delivery and recovery, designate tenant
 approvers, and complete the privacy/consent review. IP-based login throttling is disabled
 unless both `TRUSTED_PROXY_CONFIGURED` and `TRUST_PROXY_CLIENT_IP` are enabled; only enable them when
 the edge proxy replaces client-supplied `X-Forwarded-For` with a single validated address.
+Audit IP values follow the same trusted chain; with either setting off, new events leave the IP blank
+instead of mislabeling the proxy address as the client. When Nginx is behind another proxy, configure
+Nginx real-IP handling for only that upstream's known source CIDRs.
 With that trusted proxy enabled, the default IP threshold is 30 failures in 15 minutes;
 per-account throttling is 10 failures in 15 minutes with a 15-minute temporary block.
 These limits are configurable through the matching variables in `.env`.
