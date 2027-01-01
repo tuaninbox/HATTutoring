@@ -139,6 +139,10 @@ sudo certbot renew --dry-run
 
 Certificate renewal remains host-owned and does not depend on GitHub Actions.
 
+## 6. Configure encrypted database backup and restore
+
+The web app queues Admin-only backup and restore operations. Install the host timer, age key, and mounted backup storage using [Backup runner setup](backup-runner-setup.md). The API and web containers do not need Docker access or the restore private key. Do not enable scheduled backups in the UI until the host runner and off-host storage are installed and verified.
+
 ## Manual setup checklist
 
 - [ ] Linux host has Docker Engine and Compose v2.
@@ -150,3 +154,4 @@ Certificate renewal remains host-owned and does not depend on GitHub Actions.
 - [ ] The workflow platform matches the server architecture.
 - [ ] The deployment branch is protected and the workflow is enabled.
 - [ ] Certbot's timer and deploy reload hook are installed and dry-run renewal succeeds.
+- [ ] The encrypted host backup runner is enabled, backup storage is mounted, and a manual backup has succeeded.

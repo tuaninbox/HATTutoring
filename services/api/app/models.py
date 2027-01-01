@@ -356,8 +356,54 @@ class AuditEvent(Base):
     resource_id: Mapped[str | None] = mapped_column(String(80))
     outcome: Mapped[str] = mapped_column(String(16), nullable=False, default="success")
     reason: Mapped[str | None] = mapped_column(Text)
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    request_method: Mapped[str | None] = mapped_column(String(10))
+    request_path: Mapped[str | None] = mapped_column(String(512))
+    referrer: Mapped[str | None] = mapped_column(String(512))
+    client_ip: Mapped[str | None] = mapped_column(String(45))
+    user_agent: Mapped[str | None] = mapped_column(String(512))
+    status_code: Mapped[int | None] = mapped_column(Integer)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = (
         CheckConstraint("outcome IN ('success', 'failure')", name="ck_audit_event_outcome"),
         Index("ix_audit_events_tenant_created", "tenant_id", "created_at"),
+    )
+
+
+class BackupSchedule(Base):
+    __tablename__ = "backup_schedules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    interval_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
+    retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    next_backup_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_by: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_backup_schedule_singleton"),
+        CheckConstraint("interval_hours BETWEEN 6 AND 168", name="ck_backup_schedule_interval"),
+        CheckConstraint("retention_days BETWEEN 1 AND 3650", name="ck_backup_schedule_retention"),
+    )
+
+
+class BackupJob(Base):
+    __tablename__ = "backup_jobs"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    requested_by: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
+    source_backup_id: Mapped[UUID | None] = mapped_column(Uuid)
+    artifact_name: Mapped[str | None] = mapped_column(String(128))
+    message: Mapped[str | None] = mapped_column(String(240))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    size_bytes: Mapped[int | None] = mapped_column(Integer)
+    __table_args__ = (
+        CheckConstraint("kind IN ('backup', 'restore')", name="ck_backup_job_kind"),
+        CheckConstraint("status IN ('queued', 'running', 'succeeded', 'failed', 'expired')", name="ck_backup_job_status"),
+        Index("ix_backup_jobs_status_requested", "status", "requested_at"),
     )

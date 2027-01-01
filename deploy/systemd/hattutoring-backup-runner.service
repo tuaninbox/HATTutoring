@@ -1,0 +1,20 @@
+[Unit]
+Description=AI Tutor encrypted PostgreSQL backup job runner
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=hattutoring-backup
+Group=docker
+EnvironmentFile=/etc/hattutoring/backup-runner.env
+ExecStart=/usr/bin/python3 /opt/hattutoring/deploy/backup-runner.py
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/hattutoring-backups /run/lock
+
+[Install]
+WantedBy=multi-user.target

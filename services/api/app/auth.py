@@ -23,6 +23,7 @@ def require_auth(request: Request, db: Session = Depends(get_db)) -> AuthContext
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required",
         )
+    request.state.actor_user_id = active[1].id
     return AuthContext(session=active[0], user=active[1])
 
 

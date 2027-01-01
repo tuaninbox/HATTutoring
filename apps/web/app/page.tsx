@@ -19,7 +19,11 @@ type CurrentUser = {
 type Tenant = { id: string; name: string; slug: string; archive_retention_days?: number };
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
-type Section = "overview" | "accounts" | "administration" | "settings";
+type AuditEvent = { id: string; created_at: string; actor_username: string | null; tenant_name: string | null; action: string; resource_type: string; resource_id: string | null; outcome: string; reason: string | null; request_id: string | null; method: string | null; path: string | null; referrer: string | null; client_ip: string | null; user_agent: string | null; status_code: number | null; duration_ms: number | null };
+type AuditPage = { items: AuditEvent[]; total: number; offset: number; limit: number };
+type BackupJob = { id: string; kind: "backup" | "restore"; status: "queued" | "running" | "succeeded" | "failed" | "expired"; requested_at: string; started_at: string | null; completed_at: string | null; source_backup_id: string | null; size_bytes: number | null; message: string | null };
+type BackupAdministration = { schedule: { enabled: boolean; interval_hours: number; retention_days: number; next_backup_at: string | null }; jobs: BackupJob[] };
+type Section = "overview" | "accounts" | "audit" | "organizations" | "administration" | "settings";
 type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; copy_content_allowed: boolean; exercise_pdf_export_allowed: boolean; is_active: boolean; archived_at: string | null; linked_accounts: string[] };
 type TenantAccountTable = { items: TenantAccount[]; total: number; offset: number; limit: number };
 type AccountRow = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; organization_name: string; linked_accounts: string[]; is_active: boolean; archived_at: string | null };
@@ -137,6 +141,19 @@ export default function Home() {
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [accountOffset, setAccountOffset] = useState(0);
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditOffset, setAuditOffset] = useState(0);
+  const [auditSearch, setAuditSearch] = useState("");
+  const [auditError, setAuditError] = useState("");
+  const [auditRefresh, setAuditRefresh] = useState(0);
+  const [backupAdministration, setBackupAdministration] = useState<BackupAdministration | null>(null);
+  const [backupEnabled, setBackupEnabled] = useState(false);
+  const [backupIntervalHours, setBackupIntervalHours] = useState("24");
+  const [backupRetentionDays, setBackupRetentionDays] = useState("30");
+  const [backupLoading, setBackupLoading] = useState(false);
+  const [backupError, setBackupError] = useState("");
+  const [backupRefresh, setBackupRefresh] = useState(0);
   const [section, setSection] = useState<Section>("overview");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -267,8 +284,10 @@ export default function Home() {
         const current = await getCurrentUser();
         if (!active) return;
         const requestedSection = new URLSearchParams(window.location.search).get("section") as Section | null;
-        if (requestedSection && ["overview", "accounts", "administration", "settings"].includes(requestedSection)) {
-          setSection(requestedSection === "administration" && !current?.platform_roles.includes("admin") ? "overview" : requestedSection);
+        if (requestedSection && ["overview", "accounts", "audit", "organizations", "administration", "settings"].includes(requestedSection)) {
+          const requestedAudit = requestedSection === "audit" && !current?.platform_roles.includes("admin") && !current?.memberships.some((membership) => membership.roles.includes("operator"));
+          const requestedAdminOnly = ["administration", "organizations"].includes(requestedSection) && !current?.platform_roles.includes("admin");
+          setSection(requestedAdminOnly || requestedAudit ? "overview" : requestedSection);
         }
         setUser(current);
         setEmailDraft(current?.email ?? "");
@@ -362,6 +381,66 @@ export default function Home() {
       });
     return () => { active = false; };
   }, [user?.user_id]);
+
+  useEffect(() => {
+    if (!user || !csrfToken) return;
+    const tenantMembership = user.memberships.find((membership) => membership.tenant_id === membershipTenantId);
+    const tenantIdForPage = tenantMembership?.tenant_id;
+    if (!isAdmin && user.memberships.length > 0 && !tenantIdForPage) return;
+    const payload = { page_path: `/${section}`, ...(tenantIdForPage ? { tenant_id: tenantIdForPage } : {}) };
+    void fetch("/api/v1/audit/page-access", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+      body: JSON.stringify(payload),
+      cache: "no-store"
+    }).catch(() => undefined);
+  }, [csrfToken, isAdmin, membershipTenantId, section, user?.user_id]);
+
+  useEffect(() => {
+    if (section !== "audit" || (!isAdmin && !hasOperatorRole)) return;
+    let active = true;
+    setAuditError("");
+    const params = new URLSearchParams({ limit: "200", offset: String(auditOffset) });
+    if (auditSearch.trim()) params.set("search", auditSearch.trim());
+    fetch(`/api/v1/audit/events?${params}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(await readError(response));
+        return await response.json() as AuditPage;
+      })
+      .then((page) => {
+        if (!active) return;
+        setAuditEvents((current) => auditOffset === 0 ? page.items : [...current, ...page.items]);
+        setAuditTotal(page.total);
+      })
+      .catch((cause: unknown) => {
+        if (active) setAuditError(cause instanceof Error ? cause.message : "Could not load audit events.");
+      });
+    return () => { active = false; };
+  }, [auditOffset, auditRefresh, auditSearch, hasOperatorRole, isAdmin, section]);
+
+  useEffect(() => {
+    if (!isAdmin || section !== "administration") return;
+    let active = true;
+    setBackupLoading(true);
+    setBackupError("");
+    fetch("/api/v1/admin/backups", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(await readError(response));
+        return await response.json() as BackupAdministration;
+      })
+      .then((data) => {
+        if (!active) return;
+        setBackupAdministration(data);
+        setBackupEnabled(data.schedule.enabled);
+        setBackupIntervalHours(String(data.schedule.interval_hours));
+        setBackupRetentionDays(String(data.schedule.retention_days));
+      })
+      .catch((cause: unknown) => {
+        if (active) setBackupError(cause instanceof Error ? cause.message : "Could not load backup settings.");
+      })
+      .finally(() => { if (active) setBackupLoading(false); });
+    return () => { active = false; };
+  }, [backupRefresh, isAdmin, section]);
 
   useEffect(() => {
     if (!canManageAccounts || section !== "accounts" || !membershipTenantId || membershipTenantId === "all") {
@@ -914,6 +993,82 @@ export default function Home() {
     });
   }
 
+  async function saveBackupSchedule(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setBackupError("");
+    try {
+      const response = await fetch("/api/v1/admin/backups/schedule", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ enabled: backupEnabled, interval_hours: Number(backupIntervalHours), retention_days: Number(backupRetentionDays) })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setNotice("Backup schedule saved.");
+      setBackupRefresh((value) => value + 1);
+    } catch (cause) {
+      setBackupError(cause instanceof Error ? cause.message : "Could not save backup schedule.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function executeManualBackup() {
+    setBusy(true);
+    setBackupError("");
+    try {
+      const response = await fetch("/api/v1/admin/backups", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken }
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setNotice("Manual backup queued for the host backup runner.");
+      setBackupRefresh((value) => value + 1);
+    } catch (cause) {
+      setBackupError(cause instanceof Error ? cause.message : "Could not queue backup.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function requestManualBackup() {
+    setConfirmRequest({
+      title: "Run a full database backup?",
+      message: "The host backup runner will create an encrypted backup of all application databases.",
+      confirmLabel: "Run backup",
+      onConfirm: () => { setConfirmRequest(null); void executeManualBackup(); }
+    });
+  }
+
+  function requestRestore(backup: BackupJob) {
+    setConfirmRequest({
+      title: "Restore this database backup?",
+      message: `This replaces the current database with backup ${backup.id}. The web app and API will be unavailable briefly while the host runner restores and verifies it.`,
+      confirmLabel: "Restore backup",
+      danger: true,
+      onConfirm: () => { setConfirmRequest(null); void executeBackupRestore(backup.id); }
+    });
+  }
+
+  async function executeBackupRestore(backupId: string) {
+    setBusy(true);
+    setBackupError("");
+    try {
+      const response = await fetch(`/api/v1/admin/backups/${backupId}/restore`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ confirmation: "RESTORE" })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setNotice("Restore queued. The app will reconnect after database checks finish.");
+      setBackupRefresh((value) => value + 1);
+    } catch (cause) {
+      setBackupError(cause instanceof Error ? cause.message : "Could not queue restore.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <main className="shell">
       <header className="topbar">
@@ -922,7 +1077,9 @@ export default function Home() {
           <nav className="section-nav" aria-label="Account sections">
             <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
             <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>
-            {isAdmin && <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Organizations</button>}
+            {(isAdmin || hasOperatorRole) && <button type="button" className={section === "audit" ? "active" : ""} aria-current={section === "audit" ? "page" : undefined} onClick={() => setSection("audit")}>Audit</button>}
+            {isAdmin && <button type="button" className={section === "organizations" ? "active" : ""} aria-current={section === "organizations" ? "page" : undefined} onClick={() => setSection("organizations")}>Organizations</button>}
+            {isAdmin && <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>}
           </nav>
         )}
         {user && (
@@ -1001,6 +1158,25 @@ export default function Home() {
               </div>
             ) : <p className="muted">There is no overview information available for your account.</p>}
           </section>
+
+          {(isAdmin || hasOperatorRole) && section === "audit" && (
+            <section className="panel">
+              <div className="section-heading"><div><h2>Audit</h2><p className="muted">Technical activity within your authorized scope.</p></div><button type="button" className="button button-quiet button-small" onClick={() => { setAuditOffset(0); setAuditEvents([]); setAuditRefresh((value) => value + 1); }}>Refresh</button></div>
+              <label className="search-field">Search activity<input type="search" value={auditSearch} onChange={(event) => { setAuditSearch(event.target.value); setAuditOffset(0); setAuditEvents([]); }} placeholder="Account, action, route, or resource" /></label>
+              {auditError && <p className="error" role="alert">{auditError}</p>}
+              <div className="table-scroll"><table className="data-table"><thead><tr><th>Date and time</th><th>Organization</th><th>Account</th><th>Activity</th><th>Page or endpoint</th><th>Result</th><th>IP address</th><th>Referrer</th><th>User agent</th><th>Latency</th><th>Request ID</th></tr></thead><tbody>
+                {auditEvents.map((event) => <tr key={event.id}>
+                  <td>{new Date(event.created_at).toLocaleString()}</td><td>{event.tenant_name ?? "Deployment"}</td><td>{event.actor_username ?? "Unauthenticated"}</td>
+                  <td>{event.action}</td><td><code>{event.method ? `${event.method} ` : ""}{event.path ?? event.resource_id ?? event.resource_type}</code></td>
+                  <td title={event.reason ?? undefined}>{event.status_code ? `${event.status_code} · ` : ""}{event.outcome}</td><td>{event.client_ip ?? "—"}</td><td>{event.referrer ?? "—"}</td>
+                  <td>{event.user_agent ?? "—"}</td><td>{event.duration_ms === null ? "—" : `${event.duration_ms} ms`}</td><td><code>{event.request_id ?? "—"}</code></td>
+                </tr>)}
+              </tbody></table></div>
+              {!auditError && auditEvents.length === 0 && <p className="empty">No audit events are available in your scope.</p>}
+              {auditTotal > auditEvents.length && <p className="muted">Showing the newest {auditEvents.length} of {auditTotal} events.</p>}
+              {auditEvents.length < auditTotal && <div className="form-actions"><button type="button" className="button button-quiet" onClick={() => setAuditOffset(auditEvents.length)}>Load more activity</button></div>}
+            </section>
+          )}
 
           <section className="panel account-settings" hidden={section !== "settings"}>
             <div className="section-heading"><div><h2>Your account</h2></div></div>
@@ -1207,7 +1383,32 @@ export default function Home() {
           )}
 
           {isAdmin && section === "administration" && (
-            <>
+              <section className="panel">
+                <div className="section-heading"><div><h2>Backup and restore</h2><p className="muted">Full database protection for this deployment.</p></div><button type="button" className="button button-quiet button-small" onClick={() => setBackupRefresh((value) => value + 1)}>Refresh</button></div>
+                <p className="scope-note">Only platform Administrators can access these deployment-wide operations. Jobs are executed by the separately installed host runner; queued jobs wait until that runner is active.</p>
+                {backupError && <p className="error" role="alert">{backupError}</p>}
+                {backupLoading && <p className="muted">Loading backup settings…</p>}
+                <form className="form-grid admin-form" onSubmit={saveBackupSchedule}>
+                  <label className="check-label"><input type="checkbox" checked={backupEnabled} onChange={(event) => setBackupEnabled(event.target.checked)} /><span>Enable scheduled backups</span></label>
+                  <label>Backup interval<select value={backupIntervalHours} onChange={(event) => setBackupIntervalHours(event.target.value)}>{[[6, "Every 6 hours"], [12, "Every 12 hours"], [24, "Daily"], [48, "Every 2 days"], [168, "Weekly"]].map(([hours, label]) => <option key={hours} value={hours}>{label}</option>)}</select></label>
+                  <label>Keep backups for (days)<input type="number" min={1} max={3650} required value={backupRetentionDays} onChange={(event) => setBackupRetentionDays(event.target.value)} /></label>
+                  <div className="form-actions account-create-actions"><button type="submit" className="button" disabled={busy || backupLoading}>{busy ? "Working…" : "Save schedule"}</button><button type="button" className="button button-quiet" disabled={busy} onClick={requestManualBackup}>Run backup now</button></div>
+                </form>
+                {backupAdministration?.schedule.next_backup_at && <p className="muted">Next scheduled backup: {new Date(backupAdministration.schedule.next_backup_at).toLocaleString()}</p>}
+                <div className="settings-divider" />
+                <h3>Backup and restore history</h3>
+                <div className="table-scroll"><table className="data-table"><thead><tr><th>Requested</th><th>Operation</th><th>Status</th><th>Size</th><th>Details</th><th>Action</th></tr></thead><tbody>
+                  {(backupAdministration?.jobs ?? []).map((job) => <tr key={job.id}>
+                    <td>{new Date(job.requested_at).toLocaleString()}</td><td>{job.kind === "backup" ? "Database backup" : "Database restore"}</td><td>{job.status}</td>
+                    <td>{job.size_bytes === null ? "—" : `${(job.size_bytes / (1024 * 1024)).toFixed(1)} MB`}</td><td>{job.message ?? job.id}</td>
+                    <td>{job.kind === "backup" && job.status === "succeeded" && <button type="button" className="button button-quiet button-small" disabled={busy} onClick={() => requestRestore(job)}>Restore</button>}</td>
+                  </tr>)}
+                </tbody></table></div>
+                {!backupLoading && !(backupAdministration?.jobs.length) && <p className="empty">No backup operations have been recorded.</p>}
+              </section>
+          )}
+
+          {isAdmin && section === "organizations" && (
               <section className="panel">
                 <div className="section-heading"><div><h2>Organizations</h2></div>{!addTenantOpen && <button className="button" type="button" aria-expanded={false} aria-controls="new-organization-form" onClick={() => setAddTenantOpen(true)}>Add organization</button>}</div>
                 <p className="muted form-intro">Manage all organizations in this deployment.</p>
@@ -1241,8 +1442,6 @@ export default function Home() {
                   <div className="form-actions account-create-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Create tenant"}</button><button type="button" className="button button-quiet" disabled={busy} onClick={() => setAddTenantOpen(false)}>Close</button></div>
                 </form>}
               </section>
-
-            </>
           )}
 
         </>

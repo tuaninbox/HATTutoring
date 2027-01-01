@@ -116,7 +116,8 @@ certificate and private key are read from the host's `/etc/letsencrypt` director
    renewals to zero-downtime Certbot `--webroot` mode (so Nginx reloads instead of stopping),
    follow [Automated Compose deployment](docs/deployment.md). The workflow publishes
    commit-tagged API and web images to GHCR and deploys over SSH; it does not upload `.env`
-   or TLS keys.
+   or TLS keys. For the Admin backup and restore controls, install the encrypted host runner
+   described in [Backup runner setup](docs/backup-runner-setup.md).
 
 ## API foundation
 

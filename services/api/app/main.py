@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from time import perf_counter
 from typing import NoReturn
 from uuid import UUID, uuid4
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -15,10 +16,13 @@ from sqlalchemy.orm import Session, aliased
 from app.audit import add_audit_event
 from app.auth import AuthContext, parse_tenant_id, require_auth
 from app.config import get_settings
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.models import (
     AccountArchive,
     AuthSession,
+    AuditEvent,
+    BackupJob,
+    BackupSchedule,
     ExternalIdentity,
     ParentStudentLink,
     Permission,
@@ -34,6 +38,9 @@ from app.models import (
 )
 from app.schemas import (
     AdminAccountSummary,
+    AuditPageAccessRequest,
+    BackupRestoreRequest,
+    BackupScheduleUpdateRequest,
     AccountTablePreferences,
     AdminArchiveSummary,
     ArchiveResponse,
@@ -93,6 +100,16 @@ settings = get_settings()
 app = FastAPI(title="AI Tutor API", version="0.1.0")
 
 
+def sanitize_referrer(value: str | None) -> str | None:
+    if not value:
+        return None
+    try:
+        parsed = urlsplit(value)
+        return f"{parsed.scheme}://{parsed.hostname or ''}{parsed.path}"[:512]
+    except ValueError:
+        return None
+
+
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     request.state.request_id = str(uuid4())
@@ -111,6 +128,57 @@ async def request_context(request: Request, call_next):
             "duration_ms": round((perf_counter() - started_at) * 1000),
         },
     )
+    if request.url.path.startswith("/api/") or request.url.path in {"/docs", "/redoc", "/openapi.json"}:
+        try:
+            actor_user_id = getattr(request.state, "actor_user_id", None)
+            session_value = request.cookies.get(session_cookie_name())
+            with SessionLocal() as audit_db:
+                if actor_user_id is None and session_value:
+                    active_session = audit_db.scalar(select(AuthSession).where(
+                        AuthSession.session_hash == hash_token(session_value),
+                        AuthSession.revoked_at.is_(None),
+                        AuthSession.expires_at > utcnow(),
+                    ))
+                    if active_session is not None:
+                        actor_user_id = active_session.user_id
+                tenant_id = None
+                path_parts = request.url.path.strip("/").split("/")
+                if len(path_parts) > 3 and path_parts[0:2] == ["api", "v1"] and path_parts[2] == "tenants":
+                    try:
+                        tenant_id = UUID(path_parts[3])
+                    except ValueError:
+                        tenant_id = None
+                referrer_value = request.headers.get("referer")
+                sanitized_referrer = sanitize_referrer(referrer_value)
+                client_ip = request.client.host if request.client else None
+                if settings.trust_proxy_client_ip:
+                    forwarded_value = request.headers.get("x-forwarded-for", "").split(",", 1)[0].strip()
+                    try:
+                        client_ip = str(ipaddress.ip_address(forwarded_value))
+                    except ValueError:
+                        client_ip = None
+                route = request.scope.get("route")
+                route_path = getattr(route, "path", request.url.path)
+                audit_db.add(AuditEvent(
+                    actor_user_id=actor_user_id,
+                    tenant_id=tenant_id,
+                    action="api_request" if response.status_code < 400 else "api_request_failed",
+                    resource_type="endpoint",
+                    resource_id=route_path[:80],
+                    outcome="failure" if response.status_code >= 400 else "success",
+                    reason=f"HTTP {response.status_code}",
+                    request_id=request.state.request_id,
+                    request_method=request.method[:10],
+                    request_path=route_path[:512],
+                    referrer=sanitized_referrer,
+                    client_ip=client_ip,
+                    user_agent=request.headers.get("user-agent", "")[:512] or None,
+                    status_code=response.status_code,
+                    duration_ms=round((perf_counter() - started_at) * 1000),
+                ))
+                audit_db.commit()
+        except Exception:
+            logger.exception("request_audit_write_failed", extra={"request_id": request.state.request_id})
     return response
 
 
@@ -147,6 +215,24 @@ async def validation_error_handler(
             "error": {
                 "code": "validation_error",
                 "message": "Invalid request",
+                "request_id": getattr(request.state, "request_id", None),
+            }
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.exception(
+        "unhandled_api_error",
+        extra={"request_id": getattr(request.state, "request_id", None)},
+    )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": {
+                "code": "internal_error",
+                "message": "The request could not be completed.",
                 "request_id": getattr(request.state, "request_id", None),
             }
         },
@@ -431,6 +517,227 @@ def get_overview(
         organization_total=organization_total,
         linked_student_accounts=sorted(linked_student_accounts, key=str.casefold),
     )
+
+
+@app.post("/api/v1/audit/page-access", status_code=204)
+def record_page_access(
+    payload: AuditPageAccessRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> Response:
+    require_csrf(request, db, auth)
+    tenant_id = payload.tenant_id
+    if tenant_id is not None:
+        membership = db.scalar(select(TenantMembership.id).where(
+            TenantMembership.tenant_id == tenant_id,
+            TenantMembership.user_id == auth.user.id,
+            TenantMembership.status == "active",
+        ))
+        if membership is None and not user_has_platform_permission(db, auth.user.id, "manage_tenant_all"):
+            deny_tenant_role_grant(db, auth.user.id, tenant_id, "page_access_tenant_scope_denied")
+    else:
+        tenant_ids = list(db.scalars(select(TenantMembership.tenant_id).where(
+            TenantMembership.user_id == auth.user.id,
+            TenantMembership.status == "active",
+        )).all())
+        if len(tenant_ids) == 1:
+            tenant_id = tenant_ids[0]
+    add_audit_event(
+        db,
+        "page_accessed",
+        "page",
+        actor_user_id=auth.user.id,
+        tenant_id=tenant_id,
+        resource_id=payload.page_path,
+        request_id=getattr(request.state, "request_id", None),
+        request_method="PAGE",
+        request_path=payload.page_path,
+        referrer=sanitize_referrer(request.headers.get("referer")),
+        user_agent=request.headers.get("user-agent", "")[:512] or None,
+        status_code=200,
+        duration_ms=0,
+    )
+    db.commit()
+    return Response(status_code=204)
+
+
+@app.get("/api/v1/audit/events")
+def list_audit_events(
+    tenant_id: UUID | None = None,
+    search: str | None = Query(default=None, max_length=100),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100_000),
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    is_admin = user_has_platform_permission(db, auth.user.id, "manage_tenant_all")
+    active_memberships = db.scalars(select(TenantMembership).where(
+        TenantMembership.user_id == auth.user.id,
+        TenantMembership.status == "active",
+    )).all()
+    operator_tenant_ids = [membership.tenant_id for membership in active_memberships
+                           if "operator" in get_tenant_role_codes(db, auth.user.id, membership.tenant_id)
+                           and user_has_tenant_permission(db, auth.user.id, membership.tenant_id, "manage_account_tenant")]
+    if not is_admin and not operator_tenant_ids:
+        raise HTTPException(status_code=403, detail="Technical audit access is restricted to Admins and Operators")
+    statement = select(AuditEvent, User.username, Tenant.name).outerjoin(User, User.id == AuditEvent.actor_user_id).outerjoin(Tenant, Tenant.id == AuditEvent.tenant_id)
+    count_statement = select(func.count(AuditEvent.id)).select_from(AuditEvent).outerjoin(User, User.id == AuditEvent.actor_user_id)
+    if is_admin:
+        if tenant_id is not None:
+            statement = statement.where(AuditEvent.tenant_id == tenant_id)
+            count_statement = count_statement.where(AuditEvent.tenant_id == tenant_id)
+    else:
+        if tenant_id is not None and tenant_id not in operator_tenant_ids:
+            raise HTTPException(status_code=403, detail="Organization is outside your audit scope")
+        visible_tenant_ids = [tenant_id] if tenant_id is not None else operator_tenant_ids
+        statement = statement.where(AuditEvent.tenant_id.in_(visible_tenant_ids))
+        count_statement = count_statement.where(AuditEvent.tenant_id.in_(visible_tenant_ids))
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        search_filter = or_(
+            AuditEvent.action.ilike(pattern),
+            AuditEvent.resource_type.ilike(pattern),
+            AuditEvent.resource_id.ilike(pattern),
+            AuditEvent.request_path.ilike(pattern),
+            User.username.ilike(pattern),
+        )
+        statement = statement.where(search_filter)
+        count_statement = count_statement.where(search_filter)
+    total = db.scalar(count_statement) or 0
+    rows = db.execute(statement.order_by(AuditEvent.created_at.desc()).offset(offset).limit(limit)).all()
+    audit_tenant_ids = [tenant_id] if tenant_id is not None else operator_tenant_ids if not is_admin else [None]
+    for audit_tenant_id in audit_tenant_ids:
+        add_audit_event(db, "audit_events_viewed", "audit_event_query", actor_user_id=auth.user.id, tenant_id=audit_tenant_id)
+    db.commit()
+    items = [{
+        "id": str(event.id),
+        "created_at": event.created_at.isoformat(),
+        "actor_user_id": str(event.actor_user_id) if event.actor_user_id else None,
+        "actor_username": username,
+        "tenant_id": str(event.tenant_id) if event.tenant_id else None,
+        "action": event.action,
+        "resource_type": event.resource_type,
+        "resource_id": event.resource_id,
+        "outcome": event.outcome,
+        "reason": event.reason,
+        "request_id": event.request_id,
+        "method": event.request_method,
+        "path": event.request_path,
+        "referrer": event.referrer,
+        "client_ip": event.client_ip,
+        "user_agent": event.user_agent,
+        "status_code": event.status_code,
+        "duration_ms": event.duration_ms,
+        "tenant_name": tenant_name,
+    } for event, username, tenant_name in rows]
+    return {"items": items, "total": total, "offset": offset, "limit": limit}
+
+
+@app.get("/api/v1/admin/backups")
+def get_backup_administration(
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    require_permission(db, auth.user.id, "manage_tenant_all")
+    schedule = db.get(BackupSchedule, 1)
+    jobs = db.scalars(select(BackupJob).order_by(BackupJob.requested_at.desc()).limit(100)).all()
+    return {
+        "schedule": {
+            "enabled": schedule.enabled if schedule else False,
+            "interval_hours": schedule.interval_hours if schedule else 24,
+            "retention_days": schedule.retention_days if schedule else 30,
+            "next_backup_at": schedule.next_backup_at.isoformat() if schedule and schedule.next_backup_at else None,
+        },
+        "jobs": [{
+            "id": str(job.id),
+            "kind": job.kind,
+            "status": job.status,
+            "requested_at": job.requested_at.isoformat(),
+            "started_at": job.started_at.isoformat() if job.started_at else None,
+            "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+            "source_backup_id": str(job.source_backup_id) if job.source_backup_id else None,
+            "size_bytes": job.size_bytes,
+            "message": job.message,
+        } for job in jobs],
+    }
+
+
+@app.put("/api/v1/admin/backups/schedule")
+def update_backup_schedule(
+    payload: BackupScheduleUpdateRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "manage_tenant_all")
+    schedule = db.get(BackupSchedule, 1)
+    if schedule is None:
+        schedule = BackupSchedule(id=1)
+        db.add(schedule)
+    schedule.enabled = payload.enabled
+    schedule.interval_hours = payload.interval_hours
+    schedule.retention_days = payload.retention_days
+    schedule.next_backup_at = utcnow() + timedelta(hours=payload.interval_hours) if payload.enabled else None
+    schedule.updated_by = auth.user.id
+    schedule.updated_at = utcnow()
+    add_audit_event(
+        db, "backup_schedule_updated", "backup_schedule", actor_user_id=auth.user.id,
+        resource_id="1", reason=f"enabled:{payload.enabled};interval_hours:{payload.interval_hours};retention_days:{payload.retention_days}",
+    )
+    db.commit()
+    return {"enabled": schedule.enabled, "interval_hours": schedule.interval_hours,
+            "retention_days": schedule.retention_days,
+            "next_backup_at": schedule.next_backup_at.isoformat() if schedule.next_backup_at else None}
+
+
+@app.post("/api/v1/admin/backups", status_code=202)
+def request_manual_backup(
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "manage_tenant_all")
+    job = BackupJob(kind="backup", status="queued", requested_by=auth.user.id, message="Manual backup queued.")
+    db.add(job)
+    db.flush()
+    add_audit_event(db, "backup_requested", "backup_job", actor_user_id=auth.user.id, resource_id=job.id, reason="manual")
+    db.commit()
+    return {"job_id": str(job.id), "status": job.status}
+
+
+@app.post("/api/v1/admin/backups/{backup_id}/restore", status_code=202)
+def request_backup_restore(
+    backup_id: UUID,
+    payload: BackupRestoreRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "manage_tenant_all")
+    backup = db.get(BackupJob, backup_id)
+    if backup is None or backup.kind != "backup" or backup.status != "succeeded" or not backup.artifact_name:
+        raise HTTPException(status_code=404, detail="Verified backup not found")
+    active_restore = db.scalar(select(BackupJob.id).where(
+        BackupJob.kind == "restore", BackupJob.status.in_(["queued", "running"])
+    ))
+    if active_restore is not None:
+        raise HTTPException(status_code=409, detail="A restore operation is already queued or running")
+    job = BackupJob(
+        kind="restore", status="queued", requested_by=auth.user.id,
+        source_backup_id=backup.id, message="Restore queued; application services will briefly be unavailable.",
+    )
+    db.add(job)
+    db.flush()
+    add_audit_event(
+        db, "backup_restore_requested", "backup_job", actor_user_id=auth.user.id,
+        resource_id=job.id, reason=f"backup_id:{backup.id};confirmation:{payload.confirmation}",
+    )
+    db.commit()
+    return {"job_id": str(job.id), "status": job.status}
 
 
 def platform_role_user_ids(db: Session, role_code: str, user_id: UUID | None) -> set[UUID]:

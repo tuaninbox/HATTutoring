@@ -11,7 +11,7 @@
 
 ### Application UI requirements
 
-- Admin, Operator, and Teacher pages show only accessible primary navigation items on the same top-bar line as the AI Tutor brand and signed-in account menu. Overview and Accounts are shown to Admins, Operators, and Teachers; Organizations is Admin-only. Hide inaccessible items and their empty placeholder pages. Navigation text is two pixels larger than its previous size. Parent and Student pages show the role-specific welcome section without staff account-management navigation. Pages do not use eyebrow headers; the signed-in user menu remains available and uses a chevron icon.
+- Admin, Operator, and Teacher pages show only accessible primary navigation items on the same top-bar line as the AI Tutor brand and signed-in account menu. Overview and Accounts are shown to Admins, Operators, and Teachers; Audit is shown to Admins and Operators; Organizations and Administration are Admin-only. Organizations provides inline organization management; Administration provides deployment backup/restore. Hide inaccessible items and their empty placeholder pages. Navigation text is two pixels larger than its previous size. Parent and Student pages show the role-specific welcome section without staff account-management navigation. Pages do not use eyebrow headers; the signed-in user menu remains available and uses a chevron icon.
 - Overview is role-specific: Admins see deployment account totals only; Operators see account totals only within their managed organizations; Teachers see Parent/Student totals plus available assessments and curriculum results/work for their active organization; Parents see linked student accounts plus their available assessments and work/results; Students see only their assigned assessments and own results/work. Never show organization totals in Overview or account totals to Students. Authorize all account and learning-summary queries on the server and return a clear empty state when no learning records are available. Archived-role totals use role assignments recorded at archive time.
 - Count distinct accounts per role in scope. A multi-role account may count once under each role. Admin scope is deployment-wide; Operator scope is assigned organizations; Teacher account counts include all Parent and Student accounts in the active organization; Parent views are limited to linked Students. Student views do not include account totals.
 - Archived-role totals use the account's role assignments at archive time. Preserve that role snapshot in archive data or an equivalent audit record.
@@ -181,9 +181,11 @@ Provide:
 - Input validation
 - API protection
 - Audit logging
+- Audit UI and APIs expose technical activity to Admins deployment-wide and Operators only for assigned organizations. Teachers, Parents, and Students do not receive technical audit details; their learning reports use curriculum-facing views.
 - Security best practices
 - Tenant-scoped account lifecycle and AI budgets, with deployment-configurable archive retention.
 - A configurable `ARCHIVE_RETENTION_DAYS` value with a default of 30 days.
+- Administration includes backup scheduling, manual backup, and restore controls for Admins only. Backup and restore execution is provided by a separately configured deployment runner with encrypted storage; restore requires a verified backup, maintenance mode, and an audited operation.
 
 ## Deployment Requirements
 

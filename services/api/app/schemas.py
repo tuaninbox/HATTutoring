@@ -368,6 +368,21 @@ class OverviewResponse(BaseModel):
     linked_student_accounts: list[str] = Field(default_factory=list)
 
 
+class AuditPageAccessRequest(BaseModel):
+    page_path: str = Field(min_length=1, max_length=256, pattern=r"^/[A-Za-z0-9/_-]*$")
+    tenant_id: UUID | None = None
+
+
+class BackupScheduleUpdateRequest(BaseModel):
+    enabled: bool
+    interval_hours: int = Field(ge=6, le=168)
+    retention_days: int = Field(ge=1, le=3650)
+
+
+class BackupRestoreRequest(BaseModel):
+    confirmation: Literal["RESTORE"]
+
+
 class UpdateTimezoneRequest(BaseModel):
     timezone: str = Field(min_length=1, max_length=64)
 

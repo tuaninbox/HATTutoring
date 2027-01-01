@@ -151,6 +151,16 @@ export default function EditAccountPage() {
     return () => { active = false; };
   }, [userId]);
 
+  useEffect(() => {
+    if (!user || !csrfToken) return;
+    void fetch("/api/v1/audit/page-access", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+      body: JSON.stringify({ page_path: `/accounts/edit/${userId}`, ...(tenantId ? { tenant_id: tenantId } : {}) }),
+      cache: "no-store"
+    }).catch(() => undefined);
+  }, [csrfToken, tenantId, user?.user_id, userId]);
+
   async function saveAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!account) return;
