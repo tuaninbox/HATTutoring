@@ -57,7 +57,9 @@ export default function EditAccountPage() {
   const isTenantAccount = tenantId !== "";
   const tenantAccount = isTenantAccount ? account as TenantAccount | null : null;
   const globalAccount = !isTenantAccount ? account as AdminAccount | null : null;
+  const isParentAccount = tenantAccount?.role_codes.includes("parent") ?? globalAccount?.memberships.some((membership) => membership.roles.includes("parent")) ?? false;
   const isStudentAccount = tenantAccount?.role_codes.includes("student") ?? globalAccount?.memberships.some((membership) => membership.roles.includes("student")) ?? false;
+  const linkedStudents = account?.linked_accounts.flatMap((linked) => linked.startsWith("Student:") ? linked.slice("Student:".length).split(",").map((name) => name.trim()).filter(Boolean) : []) ?? [];
   const linkedParents = account?.linked_accounts.flatMap((linked) => linked.startsWith("Guardian:") ? linked.slice("Guardian:".length).split(",").map((name) => name.trim()).filter(Boolean) : []) ?? [];
   const canEditNameField = Boolean(account?.is_active && (isTenantAccount ? canEditUsername : isAdmin));
   const canLinkStudent = Boolean(isTenantAccount && tenantAccount?.role_codes.includes("parent") && (isAdmin || isOperator));
@@ -261,7 +263,7 @@ export default function EditAccountPage() {
               {tenantAccount && <div><dt>Organization</dt><dd>{tenantName || "No membership in organization"}</dd></div>}
               {globalAccount && <div><dt>Organization</dt><dd>{globalAccount.memberships.map((membership) => membership.tenant_name).join(", ") || "No membership in organization"}</dd></div>}
               <div><dt>Role</dt><dd>{tenantAccount ? tenantAccount.role_codes.join(", ") || "No role" : globalAccount ? [...globalAccount.platform_roles, ...globalAccount.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role" : "No role"}</dd></div>
-              {isStudentAccount && <div><dt>Parents or guardians</dt><dd>{linkedParents.length ? linkedParents.join(", ") : "No linked parents or guardians"}</dd></div>}
+              {isStudentAccount && <div><dt>Guardian</dt><dd>{linkedParents.length ? linkedParents.join(", ") : "No linked guardian"}</dd></div>}
             </dl>
             {canEditCredentials && <p className="scope-note">Administrators and Operators may update the email address and set a new password for accounts in their authorized scope.</p>}
             {!canEditCredentials && <p className="scope-note">Email and password changes are restricted to the account holder in Settings.</p>}
@@ -281,16 +283,17 @@ export default function EditAccountPage() {
                 </div>}
               </div>
             </div>
-            {canLinkStudent && <div className="form-grid">
-              <div><h3 className="linked-students-heading">Linked students</h3>
-                {linkedStudentAccounts.length ? <ul className="admin-list">{linkedStudentAccounts.map((linked) => <li key={linked.link_id}><div><strong>{linked.username}</strong></div><button type="button" className="button button-quiet button-small" disabled={busy} onClick={() => void unlinkStudent(linked)}>Unlink</button></li>)}</ul> : <p className="muted">No linked students.</p>}
-              </div>
-              {studentCandidates.length > 0 && <>
+            {isParentAccount && <section className="linked-account-section">
+              <h3 className="linked-students-heading">Linked students</h3>
+              {canLinkStudent
+                ? linkedStudentAccounts.length ? <ul className="admin-list">{linkedStudentAccounts.map((linked) => <li key={linked.link_id}><div><strong>{linked.username}</strong></div><button type="button" className="button button-quiet button-small" disabled={busy} onClick={() => void unlinkStudent(linked)}>Unlink</button></li>)}</ul> : <p className="muted">No linked students.</p>
+                : linkedStudents.length ? <p>{linkedStudents.join(", ")}</p> : <p className="muted">No linked students.</p>}
+              {canLinkStudent && studentCandidates.length > 0 && <div className="form-grid">
                 <label>Student account<select required value={studentUserId} onChange={(event) => setStudentUserId(event.target.value)}><option value="">Choose student account</option>{studentCandidates.map((candidate) => <option key={candidate.user_id} value={candidate.user_id}>{candidate.username}{candidate.role_codes.includes("student") ? " · Student" : " · not yet a Student"}</option>)}</select></label>
                 <label>Consent version<input required maxLength={64} value={consentVersion} onChange={(event) => setConsentVersion(event.target.value)} /></label>
                 <label className="check-label guardian-attestation"><input type="checkbox" checked={guardianAttested} onChange={(event) => setGuardianAttested(event.target.checked)} /><span>I verified the guardian contact, recorded acceptance and relationship confirmation, and recorded consent for this version.</span></label>
-              </>}
-            </div>}
+              </div>}
+            </section>}
             {!isAdmin && !isOperator && tenantAccount && <p className="scope-note">Teachers can manage Parent and Student accounts only. Guardian linking is available to authorized administrators and operators.</p>}
             <div className="form-actions"><button className="button" type="submit" disabled={busy || !account.is_active || (isTenantAccount ? !canEditUsername && !canLinkStudent : !isAdmin) || (canLinkStudent && studentUserId !== "" && !guardianAttested)}>{busy ? "Saving…" : "Save account"}</button></div>
           </form>
