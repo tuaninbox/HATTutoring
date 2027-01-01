@@ -839,7 +839,7 @@ export default function Home() {
               </>}
               {isAdmin && tenantCreateOpen && (
                 <form className="form-grid admin-form account-create-form" onSubmit={handleProvision}>
-                  <div className="account-create-header"><h2>New account</h2><button type="button" className="button button-quiet button-small" onClick={() => setTenantCreateOpen(false)}>Close</button></div>
+                  <div className="account-create-header"><h2>New account</h2></div>
                   <div className="account-create-columns">
                     <div className="account-create-left">
                   <label>Username<input required minLength={3} maxLength={80} value={newUsername} onChange={(event) => setNewUsername(event.target.value)} /></label>
@@ -854,12 +854,12 @@ export default function Home() {
                   <fieldset className="role-fieldset" disabled={!tenantId}><legend>Organization role</legend>{(["operator", "teacher", "parent"] as const).map((role) => <label className="check-label" key={role}><input type="radio" name="new-account-role" checked={tenantRoles[0] === role} onChange={() => setTenantRoles([role])} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}</fieldset>
                     </div>
                   </div>
-                  <div className="form-actions"><button type="submit" className="button" disabled={busy}>{busy ? "Working…" : "Create account"}</button></div>
+                  <div className="form-actions account-create-actions"><button type="submit" className="button" disabled={busy}>{busy ? "Working…" : "Create account"}</button><button type="button" className="button button-quiet" disabled={busy} onClick={() => setTenantCreateOpen(false)}>Close</button></div>
                 </form>
               )}
               {!isAdmin && tenantCreateOpen && membershipTenantId && (
                 <form className="form-grid admin-form account-create-form" onSubmit={handleCreateTenantAccount}>
-                  <div className="account-create-header"><h2>New account</h2><button type="button" className="button button-quiet button-small" onClick={() => setTenantCreateOpen(false)}>Close</button></div>
+                  <div className="account-create-header"><h2>New account</h2></div>
                   <div className="account-create-columns">
                     <div className="account-create-left">
                   <label>Username<input required minLength={3} maxLength={80} value={tenantNewUsername} onChange={(event) => setTenantNewUsername(event.target.value)} /></label>
@@ -876,7 +876,7 @@ export default function Home() {
                   </fieldset>
                     </div>
                   </div>
-                  <div className="form-actions"><button type="submit" className="button" disabled={busy || !tenantNewRoles.length}>{busy ? "Working…" : "Create account"}</button></div>
+                  <div className="form-actions account-create-actions"><button type="submit" className="button" disabled={busy || !tenantNewRoles.length}>{busy ? "Working…" : "Create account"}</button><button type="button" className="button button-quiet" disabled={busy} onClick={() => setTenantCreateOpen(false)}>Close</button></div>
                 </form>
               )}
               {!tenantCreateOpen && membershipTenantId && (
@@ -942,7 +942,7 @@ export default function Home() {
           {isAdmin && section === "administration" && (
             <>
               <section className="panel">
-                <div className="section-heading"><div><h2>Organizations</h2></div><button className="button" type="button" aria-expanded={addTenantOpen} aria-controls="new-organization-form" onClick={() => setAddTenantOpen((open) => !open)}>{addTenantOpen ? "Close add organization" : "Add organization"}</button></div>
+                <div className="section-heading"><div><h2>Organizations</h2></div>{!addTenantOpen && <button className="button" type="button" aria-expanded={false} aria-controls="new-organization-form" onClick={() => setAddTenantOpen(true)}>Add organization</button>}</div>
                 <p className="muted form-intro">Manage all organizations in this deployment.</p>
                 <div className="table-scroll">
                   <table className="data-table">
@@ -970,7 +970,7 @@ export default function Home() {
                     <input required minLength={2} maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={tenantSlug} onChange={(event) => setTenantSlug(event.target.value)} />
                     <small>Lowercase letters, numbers, and single hyphens.</small>
                   </label>
-                  <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Create tenant"}</button></div>
+                  <div className="form-actions account-create-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Create tenant"}</button><button type="button" className="button button-quiet" disabled={busy} onClick={() => setAddTenantOpen(false)}>Close</button></div>
                 </form>}
               </section>
 

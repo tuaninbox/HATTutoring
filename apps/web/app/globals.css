@@ -31,7 +31,7 @@ button { cursor: pointer; font-size: 90%; }
 .user-menu-chevron { width: 17px; height: 17px; color: var(--muted); }
 .user-menu-trigger:hover, .user-menu-trigger[aria-expanded="true"] { border-color: #9fc4b1; background: #f1f8f3; }
 .user-menu { position: absolute; z-index: 10; top: calc(100% + 8px); right: 0; min-width: 170px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: white; box-shadow: 0 12px 32px rgba(24, 43, 39, .14); }
-.user-menu button, .user-menu a { display: block; width: 100%; padding: 9px 11px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; text-decoration: none; font-size: 18px; font-weight: 600; }
+.user-menu button, .user-menu a { display: block; width: 100%; padding: 9px 11px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; text-decoration: none; font-size: 15px; font-weight: 600; }
 .user-menu button:hover:not(:disabled), .user-menu a:hover { background: var(--mint); color: var(--green-dark); }
 .login-layout { display: grid; grid-template-columns: 1.2fr .8fr; gap: clamp(36px, 8vw, 110px); align-items: center; min-height: 590px; padding: 54px 0 80px; }
 .intro h1, .welcome h1 { font: 800 clamp(42px, 6vw, 66px)/1.05 ui-sans-serif, system-ui, sans-serif; letter-spacing: -3px; margin: 13px 0 18px; }
@@ -50,6 +50,7 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .welcome h1.edit-account-title { font-size: clamp(28px, calc(5vw - 7px), 43px); }
 .welcome .muted { margin: 0; }
 .panel + .panel { margin-top: 20px; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .section-heading h2 { margin-bottom: 0; }
 .membership-list { list-style: none; margin: 22px 0 0; padding: 0; }
 .membership-list li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 15px 0; border-top: 1px solid var(--line); }
@@ -139,6 +140,7 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .account-create-form { padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: #fbfdfb; }
 .account-create-header { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 16px; }
 .account-create-header h2 { margin: 0; }
+.account-create-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .account-create-columns { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; align-items: start; }
 .account-create-left, .account-create-right { min-width: 0; }
 .account-filters { display: grid; grid-template-columns: minmax(220px, 1.5fr) repeat(2, minmax(170px, 1fr)); gap: 14px; margin-top: 16px; }
