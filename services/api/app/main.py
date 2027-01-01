@@ -1,4 +1,6 @@
 import ipaddress
+import csv
+import io
 import logging
 from datetime import datetime, timedelta
 from time import perf_counter
@@ -6,7 +8,7 @@ from typing import NoReturn
 from uuid import UUID, uuid4
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import delete, func, or_, select
@@ -24,6 +26,7 @@ from app.models import (
     AuditEvent,
     BackupJob,
     BackupSchedule,
+    CurriculumObjective,
     ExternalIdentity,
     ParentStudentLink,
     Permission,
@@ -77,8 +80,13 @@ from app.schemas import (
     QuestionSetGenerationRequest,
     QuestionSetQuestionResponse,
     QuestionSetResponse,
+    CurriculumObjectiveCreate,
+    CurriculumObjectiveResponse,
+    QuestionBankPage,
+    QuestionReviewUpdate,
 )
 from app.question_generation import QuestionGenerationError, analyze_prompt, generate_question_bank
+from app.question_files import QuestionExampleFileError, process_question_example
 from app.security import (
     as_utc,
     clear_auth_cookie,
@@ -2943,6 +2951,7 @@ def generate_tenant_question_set(
         topic=analysis.topic,
         subtopic=analysis.subtopic,
         learning_objective=analysis.learning_objective,
+        source_prompt=payload.prompt,
         year_levels=payload.year_levels,
         difficulty_level=payload.difficulty_level,
         status="draft",
@@ -3008,9 +3017,228 @@ def generate_tenant_question_set(
                 explanation=row.explanation,
                 year_levels=row.year_levels,
                 difficulty_level=row.difficulty_level,
+                status=row.status,
             )
             for row in question_rows
         ],
     )
+
+
+@app.get("/api/v1/tenants/{tenant_id}/curriculum-objectives", response_model=list[CurriculumObjectiveResponse])
+def list_curriculum_objectives(
+    tenant_id: str,
+    year_level: int | None = Query(default=None, ge=1, le=12),
+    subject: str | None = Query(default=None),
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> list[CurriculumObjectiveResponse]:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    query = select(CurriculumObjective).where(CurriculumObjective.tenant_id == tenant_uuid)
+    if year_level is not None:
+        query = query.where(CurriculumObjective.year_level == year_level)
+    if subject:
+        query = query.where(CurriculumObjective.subject == subject)
+    rows = db.scalars(query.order_by(CurriculumObjective.year_level, CurriculumObjective.subject, CurriculumObjective.topic, CurriculumObjective.subtopic)).all()
+    return [CurriculumObjectiveResponse(id=row.id, subject=row.subject, year_level=row.year_level, topic=row.topic, subtopic=row.subtopic, objective=row.objective) for row in rows]
+
+
+@app.post("/api/v1/tenants/{tenant_id}/curriculum-objectives", response_model=CurriculumObjectiveResponse, status_code=201)
+def create_curriculum_objective(
+    tenant_id: str,
+    payload: CurriculumObjectiveCreate,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> CurriculumObjectiveResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    row = CurriculumObjective(tenant_id=tenant_uuid, created_by_user_id=auth.user.id, **payload.model_dump())
+    db.add(row)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This curriculum objective already exists") from exc
+    add_audit_event(db, "curriculum_objective_created", "curriculum_objective", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=row.id, details={"subject": row.subject, "year_level": row.year_level})
+    db.commit()
+    return CurriculumObjectiveResponse(id=row.id, subject=row.subject, year_level=row.year_level, topic=row.topic, subtopic=row.subtopic, objective=row.objective)
+
+
+@app.get("/api/v1/tenants/{tenant_id}/questions", response_model=QuestionBankPage)
+def list_question_bank_questions(
+    tenant_id: str,
+    status_filter: str = Query(alias="status", pattern="^(draft|approved)$"),
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> QuestionBankPage:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    query = select(Question, QuestionSet).join(QuestionSet, QuestionSet.id == Question.question_set_id).where(Question.tenant_id == tenant_uuid, Question.status == status_filter)
+    pairs = db.execute(query.order_by(Question.created_at.desc(), Question.position)).all()
+    return QuestionBankPage(items=[QuestionSetQuestionResponse(id=q.id, position=q.position, question_text=q.question_text, answer_type=q.answer_type, choices=q.choices, answer_key=q.answer_key, explanation=q.explanation, year_levels=q.year_levels, difficulty_level=q.difficulty_level, status=q.status, teacher_feedback=q.teacher_feedback, set_title=s.title, subject=s.subject, topic=s.topic) for q, s in pairs], total=len(pairs))
+
+
+@app.patch("/api/v1/tenants/{tenant_id}/questions/{question_id}", response_model=QuestionSetQuestionResponse)
+def update_draft_question(
+    tenant_id: str,
+    question_id: str,
+    payload: QuestionReviewUpdate,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> QuestionSetQuestionResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    question_uuid = parse_tenant_id(question_id)
+    require_csrf(request, db, auth)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    row = db.scalar(select(Question).where(Question.id == question_uuid, Question.tenant_id == tenant_uuid))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Question not found")
+    if row.status != "draft":
+        raise HTTPException(status_code=409, detail="Approved questions must be returned to draft before editing")
+    for key, value in payload.model_dump().items():
+        setattr(row, key, value)
+    add_audit_event(db, "draft_question_updated", "question", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=row.id)
+    db.commit()
+    return QuestionSetQuestionResponse(id=row.id, position=row.position, question_text=row.question_text, answer_type=row.answer_type, choices=row.choices, answer_key=row.answer_key, explanation=row.explanation, year_levels=row.year_levels, difficulty_level=row.difficulty_level, status=row.status, teacher_feedback=row.teacher_feedback)
+
+
+@app.post("/api/v1/tenants/{tenant_id}/questions/{question_id}/approve", response_model=QuestionSetQuestionResponse)
+def approve_draft_question(
+    tenant_id: str,
+    question_id: str,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> QuestionSetQuestionResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    question_uuid = parse_tenant_id(question_id)
+    require_csrf(request, db, auth)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    row = db.scalar(select(Question).where(Question.id == question_uuid, Question.tenant_id == tenant_uuid))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Question not found")
+    if row.status != "draft":
+        raise HTTPException(status_code=409, detail="Question is already approved")
+    row.status = "approved"
+    row.approved_by_user_id = auth.user.id
+    row.approved_at = utcnow()
+    add_audit_event(db, "question_approved", "question", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=row.id)
+    db.commit()
+    return QuestionSetQuestionResponse(id=row.id, position=row.position, question_text=row.question_text, answer_type=row.answer_type, choices=row.choices, answer_key=row.answer_key, explanation=row.explanation, year_levels=row.year_levels, difficulty_level=row.difficulty_level, status=row.status, teacher_feedback=row.teacher_feedback)
+
+
+@app.post("/api/v1/tenants/{tenant_id}/question-sets/import-csv", response_model=QuestionSetResponse, status_code=201)
+async def import_question_bank_csv(
+    tenant_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> QuestionSetResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=415, detail="Upload a CSV file")
+    raw = await file.read(2_000_001)
+    if len(raw) > 2_000_000:
+        raise HTTPException(status_code=413, detail="CSV files must be 2 MB or smaller")
+    try:
+        text = raw.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(text))
+        required = {"question_text", "answer_type", "answer_key", "explanation", "year_levels", "difficulty_level", "subject", "topic", "subtopic", "learning_objective"}
+        if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
+            raise ValueError("CSV headers do not match the required question format")
+        values = list(reader)
+        if not 1 <= len(values) <= 200:
+            raise ValueError("CSV must contain between 1 and 200 question rows")
+        first = values[0]
+        for value in values:
+            if any(value.get(column) is None or not value[column].strip() for column in required):
+                raise ValueError("Every row must provide all required values")
+        subject = first["subject"].strip().lower()
+        if subject not in {"math", "english", "science", "chemistry", "physics"}:
+            raise ValueError("CSV subject is not supported")
+        year_levels = sorted({int(part.strip()) for part in first["year_levels"].split(";")})
+        if not 1 <= len(year_levels) <= 2 or any(level < 1 or level > 12 for level in year_levels):
+            raise ValueError("Each question must have one or two year levels from 1 to 12")
+        set_row = QuestionSet(tenant_id=tenant_uuid, created_by_user_id=auth.user.id, title=f"CSV import · {first['topic'].strip()[:120]}", subject=subject, topic=first["topic"].strip()[:120], subtopic=first["subtopic"].strip()[:120], learning_objective=first["learning_objective"].strip()[:500], year_levels=year_levels, difficulty_level=3, status="draft", schema_version="question-bank.csv.v1", provider_model="csv-import", generation_duration_ms=0)
+        db.add(set_row)
+        db.flush()
+        question_rows = []
+        for position, item in enumerate(values, start=1):
+            row_subject = item["subject"].strip().lower()
+            levels = sorted({int(part.strip()) for part in item["year_levels"].split(";")})
+            answer_type = item["answer_type"].strip().lower()
+            choices = [choice.strip() for choice in (item.get("choices") or "").split("|") if choice.strip()]
+            draft = Question(tenant_id=tenant_uuid, question_set_id=set_row.id, position=position, question_text=item["question_text"].strip(), answer_type=answer_type, choices=choices, answer_key=item["answer_key"].strip(), explanation=item["explanation"].strip(), year_levels=levels, difficulty_level=int(item.get("difficulty_level") or 3), status="draft")
+            if row_subject != subject or item["topic"].strip() != set_row.topic or item["subtopic"].strip() != set_row.subtopic or item["learning_objective"].strip() != set_row.learning_objective or not 1 <= len(levels) <= 2 or any(level < 1 or level > 12 for level in levels):
+                raise ValueError("All CSV rows must share subject, topic, subtopic, and objective; each question needs up to two year levels")
+            if answer_type not in {"multiple_choice", "short_text", "numeric", "true_false"} or not draft.question_text or not draft.answer_key:
+                raise ValueError("Each row needs a valid answer type, question, and answer key")
+            if len(draft.question_text) > 1500 or len(draft.answer_key) > 2000 or len(draft.explanation) > 2000 or len(choices) > 6 or any(len(choice) > 500 for choice in choices):
+                raise ValueError("Question text, answers, explanations, or choices exceed the allowed length")
+            if answer_type in {"multiple_choice", "true_false"} and draft.answer_key not in choices:
+                raise ValueError("Choice answer keys must match a choice")
+            if answer_type == "multiple_choice" and len(choices) < 2 or answer_type == "true_false" and len(choices) != 2 or answer_type in {"short_text", "numeric"} and choices:
+                raise ValueError("Choices do not match the answer type")
+            if not 1 <= draft.difficulty_level <= 5:
+                raise ValueError("Difficulty must be from 1 to 5")
+            db.add(draft)
+            question_rows.append(draft)
+        set_row.year_levels = sorted({level for item in values for level in (int(part.strip()) for part in item["year_levels"].split(";"))})
+    except (UnicodeDecodeError, csv.Error, ValueError, KeyError) as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    add_audit_event(db, "question_bank_csv_imported", "question_set", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=set_row.id, details={"question_count": len(question_rows), "status": "draft"})
+    db.commit()
+    return QuestionSetResponse(id=set_row.id, title=set_row.title, subject=set_row.subject, topic=set_row.topic, subtopic=set_row.subtopic, learning_objective=set_row.learning_objective, year_levels=set_row.year_levels, difficulty_level=set_row.difficulty_level, status="draft", questions=[QuestionSetQuestionResponse(id=row.id, position=row.position, question_text=row.question_text, answer_type=row.answer_type, choices=row.choices, answer_key=row.answer_key, explanation=row.explanation, year_levels=row.year_levels, difficulty_level=row.difficulty_level, status="draft") for row in question_rows])
+
+
+@app.post("/api/v1/tenants/{tenant_id}/question-sets/from-file", response_model=QuestionSetResponse, status_code=201)
+async def generate_question_set_from_file(
+    tenant_id: str,
+    request: Request,
+    payload_json: str = Form(...),
+    file: UploadFile = File(...),
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> QuestionSetResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    try:
+        payload = QuestionSetGenerationRequest.model_validate_json(payload_json)
+        raw = await file.read(10 * 1024 * 1024 + 1)
+        if len(raw) > 10 * 1024 * 1024:
+            raise QuestionExampleFileError("Example files must be 10 MB or smaller")
+        extracted_text, image_data_url = process_question_example(file.filename or "", raw)
+        if extracted_text:
+            payload = payload.model_copy(update={"example_text": extracted_text[:12000]})
+    except QuestionExampleFileError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Question generation fields are invalid") from exc
+    db.commit()
+    try:
+        analysis, generated, metadata = generate_question_bank(payload, getattr(request.state, "request_id", None), image_data_url)
+    except QuestionGenerationError as exc:
+        add_audit_event(db, "question_bank_generation_failed", "question_set", actor_user_id=auth.user.id, tenant_id=tenant_uuid, outcome="failure", reason=exc.code)
+        db.commit()
+        raise question_generation_http_error(exc) from exc
+    question_set = QuestionSet(tenant_id=tenant_uuid, created_by_user_id=auth.user.id, title=generated.title, subject=analysis.subject, topic=analysis.topic, subtopic=analysis.subtopic, learning_objective=analysis.learning_objective, source_prompt=payload.prompt, year_levels=payload.year_levels, difficulty_level=payload.difficulty_level, status="draft", schema_version="question-bank.v1", provider_model=metadata.model, provider_response_id=metadata.response_id, generation_duration_ms=metadata.duration_ms, input_tokens=metadata.input_tokens, output_tokens=metadata.output_tokens)
+    db.add(question_set)
+    db.flush()
+    rows = []
+    for position, draft in enumerate(generated.questions, start=1):
+        row = Question(tenant_id=tenant_uuid, question_set_id=question_set.id, position=position, question_text=draft.question_text, answer_type=draft.answer_type, choices=draft.choices, answer_key=draft.answer_key, explanation=draft.explanation, year_levels=draft.year_levels, difficulty_level=draft.difficulty_level, status="draft")
+        db.add(row)
+        rows.append(row)
+    add_audit_event(db, "question_bank_generated_from_file", "question_set", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=question_set.id, details={"question_count": len(rows), "file_type": (file.filename or "").rsplit(".", 1)[-1].lower(), "status": "draft"})
+    db.commit()
+    return QuestionSetResponse(id=question_set.id, title=question_set.title, subject=question_set.subject, topic=question_set.topic, subtopic=question_set.subtopic, learning_objective=question_set.learning_objective, year_levels=question_set.year_levels, difficulty_level=question_set.difficulty_level, status="draft", questions=[QuestionSetQuestionResponse(id=row.id, position=row.position, question_text=row.question_text, answer_type=row.answer_type, choices=row.choices, answer_key=row.answer_key, explanation=row.explanation, year_levels=row.year_levels, difficulty_level=row.difficulty_level, status="draft") for row in rows])
 
 

@@ -279,8 +279,15 @@ Base path: `/api/v1`. JSON request/response bodies use snake_case. IDs are opaqu
 | `POST /tenants/{tenant_id}/users/{user_id}/archive` | Account owner, verified Parent for linked child, Admin, or assigned Operator | Immediately revokes sessions and archives account-associated tenant data. |
 | `POST /tenants/{tenant_id}/users/{user_id}/restore` | Admin or assigned Operator; verified Parent for linked child where policy allows | Restores an archive only within its retention window and tenant scope; audit the action. |
 | `GET /tenants/{tenant_id}/classes` / `POST /tenants/{tenant_id}/classes` | Teacher scoped / Admin or Operator as defined | List assigned classes or create a class in the authorized tenant; no unrelated classes. |
-| `POST /tenants/{tenant_id}/question-sets/analyze` | Teacher | Analyze a prompt and optional example text; returns subject/topic/subtopic, objective, skills, suggested year/difficulty. Does not persist unless approved in create flow. |
+| `POST /tenants/{tenant_id}/question-sets/analyze` | Teacher | Analyze a prompt and optional example text; returns subject/topic/subtopic, objective, skills, suggested year/difficulty without saving a question set. |
 | `POST /tenants/{tenant_id}/question-sets` | Teacher | Generate and save a draft set (count bounded 1–20); each question has one or two requested year tags; returns teacher-visible questions, answer keys, and explanations. Requires server-side OpenAI configuration. |
+| `POST /tenants/{tenant_id}/question-sets/from-file` | Teacher | Generate a draft set from a prompt plus one bounded PDF, JPEG/PNG, DOCX, XLSX, or CSV example. File bytes are processed for the request and not retained. |
+| `GET /tenants/{tenant_id}/curriculum-objectives` | Teacher | List organization-scoped topic, subtopic, and objective entries, optionally filtered by year level and subject. |
+| `POST /tenants/{tenant_id}/curriculum-objectives` | Teacher | Add an organization-scoped curriculum objective for one subject and Year 1–12. Duplicate entries are rejected. |
+| `GET /tenants/{tenant_id}/questions?status=draft|approved` | Teacher | List tenant-scoped draft or approved questions with answer keys for review and question-bank management. |
+| `PATCH /tenants/{tenant_id}/questions/{question_id}` | Teacher | Edit a draft question and record review notes; approved questions cannot be edited through this route. |
+| `POST /tenants/{tenant_id}/questions/{question_id}/approve` | Teacher | Approve one draft question and record approver/time. Does not assign or publish it to students. |
+| `POST /tenants/{tenant_id}/question-sets/import-csv` | Teacher | Validate a CSV file of 1–200 rows and save its questions as a draft set. |
 | `GET /tenants/{tenant_id}/question-sets/{set_id}` | Author/assigned teacher; student only when assigned and in practice context | Returns fields allowed to caller; student visibility is also limited to questions tagged for their year level or lower; never leaks answer keys to student before appropriate point. |
 | `POST /tenants/{tenant_id}/question-sets/{set_id}/assignments` | Author/authorized teacher | Assign to own tenant class or permitted student; relationship checked on every target. |
 | `GET /tenants/{tenant_id}/assignments` | Teacher/Student, scoped | Teacher sees own assignment scope; student sees own assignments. |

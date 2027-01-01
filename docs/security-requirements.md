@@ -94,6 +94,8 @@ Protect against XXE attacks by:
 
 Apply these controls to current uploaded document parsing and any XML-based third-party integration.
 
+For Question Bank example generation, accept only text-based PDF, JPEG/JPG, PNG, DOCX, XLSX, and CSV. Enforce a 10 MB request-file limit, verify signatures for PDF and images, reject encrypted PDFs and macro-enabled Office documents, cap PDF pages (30), workbook sheets (20), sheet rows (500), CSV rows (500), archive entries (1,000), expanded Office archive bytes (40 MB), and extracted text (12,000 characters). Scanned/image-only PDFs, legacy DOC/XLS, and macro-enabled Office formats are not supported. Do not retain source file bytes or original filenames. Treat extracted text and image content as untrusted prompt material, and pass only the educational prompt/example and curriculum hints to the AI provider. Use bounded parsing and do not log source content.
+
 ## File Upload Security
 
 Image, PDF, Word, Excel, and CSV inputs must include:

@@ -27,6 +27,8 @@ type AuditPage = { items: AuditEvent[]; total: number; offset: number; limit: nu
 type QuestionAnalysis = { subject: "math" | "english" | "science" | "chemistry" | "physics"; topic: string; subtopic: string; learning_objective: string; required_skills: string[]; suggested_year_levels: number[]; difficulty_level: number; confidence: number };
 type GeneratedQuestion = { id: string; position: number; question_text: string; answer_type: "multiple_choice" | "short_text" | "numeric" | "true_false"; choices: string[]; answer_key: string; explanation: string; year_levels: number[]; difficulty_level: number };
 type GeneratedQuestionSet = { id: string; title: string; subject: QuestionAnalysis["subject"]; topic: string; subtopic: string; learning_objective: string; year_levels: number[]; difficulty_level: number; status: "draft" | "published" | "archived"; questions: GeneratedQuestion[] };
+type CurriculumObjective = { id: string; subject: QuestionAnalysis["subject"]; year_level: number; topic: string; subtopic: string; objective: string };
+type ReviewQuestion = GeneratedQuestion & { status: "draft" | "approved"; teacher_feedback: string | null; set_title: string | null; subject: QuestionAnalysis["subject"] | null; topic: string | null };
 type BackupJob = { id: string; kind: "backup" | "restore"; status: "queued" | "running" | "succeeded" | "failed" | "expired"; requested_at: string; started_at: string | null; completed_at: string | null; source_backup_id: string | null; size_bytes: number | null; message: string | null };
 type BackupAdministration = { schedule: { enabled: boolean; interval_hours: number; retention_days: number; next_backup_at: string | null }; jobs: BackupJob[] };
 type Section = "overview" | "accounts" | "audit" | "organizations" | "administration" | "settings" | "learn" | "exercise" | "test" | "question-bank" | "learning-report";
@@ -111,6 +113,7 @@ function LearningWorkspace({
 }) {
   const [prompt, setPrompt] = useState("");
   const [exampleText, setExampleText] = useState("");
+  const [exampleFile, setExampleFile] = useState<File | null>(null);
   const [subjectHint, setSubjectHint] = useState("");
   const [topicHint, setTopicHint] = useState("");
   const [objectiveHint, setObjectiveHint] = useState("");
@@ -119,11 +122,18 @@ function LearningWorkspace({
   const [difficultyLevel, setDifficultyLevel] = useState("3");
   const [questionCount, setQuestionCount] = useState("10");
   const [formMessage, setFormMessage] = useState("");
-  const [selectedFile, setSelectedFile] = useState("");
   const [analysis, setAnalysis] = useState<QuestionAnalysis | null>(null);
   const [generatedBank, setGeneratedBank] = useState<GeneratedQuestionSet | null>(null);
   const [generationError, setGenerationError] = useState("");
   const [busyAction, setBusyAction] = useState<"analyze" | "generate" | null>(null);
+  const [questionBankTab, setQuestionBankTab] = useState<"topics" | "generate" | "import" | "drafts" | "approved">("generate");
+  const [curriculumObjectives, setCurriculumObjectives] = useState<CurriculumObjective[]>([]);
+  const [reviewQuestions, setReviewQuestions] = useState<ReviewQuestion[]>([]);
+  const [topicYear, setTopicYear] = useState("4");
+  const [topicSubject, setTopicSubject] = useState("math");
+  const [newTopic, setNewTopic] = useState({ topic: "", subtopic: "", objective: "" });
+  const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [questionFeedback, setQuestionFeedback] = useState<Record<string, string>>({});
   const title = section === "question-bank" ? "Question bank" : section === "learning-report" ? "Learning report" : section[0].toUpperCase() + section.slice(1);
   const isLearningActivity = section === "learn" || section === "exercise" || section === "test";
   const subjects = ["Math", "English", "Science"];
@@ -165,11 +175,10 @@ function LearningWorkspace({
     setFormMessage("");
     setGeneratedBank(null);
     try {
-      const response = await fetch(`/api/v1/tenants/${tenantId}/question-sets`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ ...generationPayload(), difficulty_level: Number(difficultyLevel), question_count: Number(questionCount) }),
-      });
+      const payload = { ...generationPayload(), difficulty_level: Number(difficultyLevel), question_count: Number(questionCount) };
+      const response = exampleFile
+        ? await (() => { const form = new FormData(); form.set("payload_json", JSON.stringify(payload)); form.set("file", exampleFile); return fetch(`/api/v1/tenants/${tenantId}/question-sets/from-file`, { method: "POST", headers: { "X-CSRF-Token": csrfToken }, body: form }); })()
+        : await fetch(`/api/v1/tenants/${tenantId}/question-sets`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken }, body: JSON.stringify(payload) });
       if (!response.ok) throw new Error(await readError(response));
       setGeneratedBank(await response.json() as GeneratedQuestionSet);
       setAnalysis(null);
@@ -180,10 +189,104 @@ function LearningWorkspace({
     }
   }
 
+  async function openQuestionBankTab(tab: typeof questionBankTab) {
+    setQuestionBankTab(tab);
+    setFormMessage("");
+    if (!tenantId) return;
+    try {
+      if (tab === "topics") {
+        const response = await fetch(`/api/v1/tenants/${tenantId}/curriculum-objectives`);
+        if (!response.ok) throw new Error(await readError(response));
+        setCurriculumObjectives(await response.json() as CurriculumObjective[]);
+      }
+      if (tab === "drafts" || tab === "approved") {
+        const response = await fetch(`/api/v1/tenants/${tenantId}/questions?status=${tab === "drafts" ? "draft" : "approved"}`);
+        if (!response.ok) throw new Error(await readError(response));
+        const page = await response.json() as { items: ReviewQuestion[] };
+        setReviewQuestions(page.items);
+      }
+    } catch (cause) {
+      setGenerationError(cause instanceof Error ? cause.message : "Could not load question bank data.");
+    }
+  }
+
+  async function createCurriculumObjective(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    try {
+      const response = await fetch(`/api/v1/tenants/${tenantId}/curriculum-objectives`, {
+        method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ ...newTopic, subject: topicSubject, year_level: Number(topicYear) }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setNewTopic({ topic: "", subtopic: "", objective: "" });
+      await openQuestionBankTab("topics");
+      setFormMessage("Curriculum objective added.");
+    } catch (cause) { setGenerationError(cause instanceof Error ? cause.message : "Could not add this objective."); }
+  }
+
+  async function importQuestionCsv(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!csvFile) return;
+    const form = new FormData();
+    form.set("file", csvFile);
+    try {
+      const response = await fetch(`/api/v1/tenants/${tenantId}/question-sets/import-csv`, { method: "POST", headers: { "X-CSRF-Token": csrfToken }, body: form });
+      if (!response.ok) throw new Error(await readError(response));
+      const imported = await response.json() as GeneratedQuestionSet;
+      setFormMessage(`Imported ${imported.questions.length} questions as drafts.`);
+      setCsvFile(null);
+    } catch (cause) { setGenerationError(cause instanceof Error ? cause.message : "Could not import this CSV."); }
+  }
+
+  async function approveQuestion(question: ReviewQuestion) {
+    try {
+      const edited = reviewQuestions.find((item) => item.id === question.id) ?? question;
+      const saveResponse = await fetch(`/api/v1/tenants/${tenantId}/questions/${question.id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ question_text: edited.question_text, answer_type: edited.answer_type, choices: edited.choices, answer_key: edited.answer_key, explanation: edited.explanation, year_levels: edited.year_levels, difficulty_level: edited.difficulty_level, teacher_feedback: questionFeedback[question.id] ?? edited.teacher_feedback ?? "" }),
+      });
+      if (!saveResponse.ok) throw new Error(await readError(saveResponse));
+      const response = await fetch(`/api/v1/tenants/${tenantId}/questions/${question.id}/approve`, { method: "POST", headers: { "X-CSRF-Token": csrfToken } });
+      if (!response.ok) throw new Error(await readError(response));
+      await openQuestionBankTab("drafts");
+      setFormMessage("Question approved and added to the approved bank.");
+    } catch (cause) { setGenerationError(cause instanceof Error ? cause.message : "Could not approve this question."); }
+  }
+
+  async function saveQuestionFeedback(question: ReviewQuestion) {
+    const edited = reviewQuestions.find((item) => item.id === question.id) ?? question;
+    try {
+      const response = await fetch(`/api/v1/tenants/${tenantId}/questions/${question.id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ question_text: edited.question_text, answer_type: edited.answer_type, choices: edited.choices, answer_key: edited.answer_key, explanation: edited.explanation, year_levels: edited.year_levels, difficulty_level: edited.difficulty_level, teacher_feedback: questionFeedback[question.id] ?? edited.teacher_feedback ?? "" }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setFormMessage("Draft feedback saved.");
+    } catch (cause) { setGenerationError(cause instanceof Error ? cause.message : "Could not save review feedback."); }
+  }
+
+  function updateReviewQuestion(id: string, changes: Partial<ReviewQuestion>) {
+    setReviewQuestions((current) => current.map((question) => question.id === id ? { ...question, ...changes } : question));
+  }
+
+  const questionBankNav = <nav className="question-bank-nav" aria-label="Question bank sections">{([ ["topics", "Topics"], ["generate", "Generate"], ["import", "Import CSV"], ["drafts", "Draft questions"], ["approved", "Approved questions"] ] as const).map(([key, label]) => <button key={key} type="button" className={questionBankTab === key ? "active" : ""} onClick={() => void openQuestionBankTab(key)}>{label}</button>)}</nav>;
+
+  if (role === "teacher" && section === "question-bank" && questionBankTab === "topics") {
+    return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">Curriculum topics</h1><p className="muted">Topic, subtopic, and learning objective by Australian Curriculum year level.</p></div></div>{questionBankNav}<div className="learning-form-grid"><form className="learning-card" onSubmit={(event) => void createCurriculumObjective(event)}><h2>Add topic or objective</h2><div className="learning-inline-fields"><label>Year level<select value={topicYear} onChange={(event) => setTopicYear(event.target.value)}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Year {index + 1}</option>)}</select></label><label>Subject<select value={topicSubject} onChange={(event) => setTopicSubject(event.target.value)}>{["math", "english", "science", "chemistry", "physics"].map((subject) => <option key={subject} value={subject}>{subject[0].toUpperCase() + subject.slice(1)}</option>)}</select></label></div><label>Topic<input required maxLength={120} value={newTopic.topic} onChange={(event) => setNewTopic({ ...newTopic, topic: event.target.value })} /></label><label>Subtopic<input required maxLength={120} value={newTopic.subtopic} onChange={(event) => setNewTopic({ ...newTopic, subtopic: event.target.value })} /></label><label>Learning objective<textarea required maxLength={500} rows={3} value={newTopic.objective} onChange={(event) => setNewTopic({ ...newTopic, objective: event.target.value })} /></label><button className="button" type="submit">Add objective</button></form><div className="learning-card"><h2>Organization topics</h2><div className="learning-inline-fields learning-topic-filters"><label>Year<select value={topicYear} onChange={(event) => { setTopicYear(event.target.value); void fetch(`/api/v1/tenants/${tenantId}/curriculum-objectives?year_level=${event.target.value}&subject=${topicSubject}`).then((response) => response.json()).then(setCurriculumObjectives); }}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Year {index + 1}</option>)}</select></label><label>Subject<select value={topicSubject} onChange={(event) => { setTopicSubject(event.target.value); void fetch(`/api/v1/tenants/${tenantId}/curriculum-objectives?year_level=${topicYear}&subject=${event.target.value}`).then((response) => response.json()).then(setCurriculumObjectives); }}>{["math", "english", "science", "chemistry", "physics"].map((subject) => <option key={subject} value={subject}>{subject[0].toUpperCase() + subject.slice(1)}</option>)}</select></label></div>{curriculumObjectives.length ? <div className="learning-topic-list">{curriculumObjectives.map((item) => <article key={item.id}><span>Year {item.year_level} · {item.subject}</span><h3>{item.topic} · {item.subtopic}</h3><p>{item.objective}</p><button className="button button-quiet" type="button" onClick={() => { setSubjectHint(item.subject); setYearLevel(String(item.year_level)); setSecondYearLevel(""); setTopicHint(`${item.topic} · ${item.subtopic}`); setObjectiveHint(item.objective); void openQuestionBankTab("generate"); }}>Generate from this objective</button></article>)}</div> : <p className="muted">No objectives are listed for this selection yet.</p>}</div></div>{generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}</section>;
+  }
+
+  if (role === "teacher" && section === "question-bank" && questionBankTab === "import") {
+    return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">Import questions</h1><p className="muted">Upload a CSV question bank. Imported items stay in drafts until reviewed.</p></div></div>{questionBankNav}<form className="learning-card" onSubmit={(event) => void importQuestionCsv(event)}><h2>CSV format</h2><p className="muted">Required headers: question_text, answer_type, answer_key, explanation, year_levels, difficulty_level, subject, topic, subtopic, learning_objective. Use semicolons between year levels and vertical bars between choices.</p><label>CSV file<input type="file" accept=".csv,text/csv" onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)} required /></label><button className="button" type="submit" disabled={!csvFile}>Import as drafts</button></form>{generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}</section>;
+  }
+
+  if (role === "teacher" && section === "question-bank" && (questionBankTab === "drafts" || questionBankTab === "approved")) {
+    return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">{questionBankTab === "drafts" ? "Draft questions" : "Approved questions"}</h1><p className="muted">{questionBankTab === "drafts" ? "Review, edit, and approve questions before use." : "Questions approved for the organization question bank."}</p></div></div>{questionBankNav}{reviewQuestions.length ? <div className="learning-topic-list">{reviewQuestions.map((question) => <article key={question.id}><span>{question.set_title} · {question.subject} · {question.topic} · Year {question.year_levels.join(", ")}</span>{questionBankTab === "drafts" ? <><label>Question<textarea rows={3} value={question.question_text} onChange={(event) => updateReviewQuestion(question.id, { question_text: event.target.value })} /></label><label>Choices <small>Separate choices with |; leave blank for text/numeric.</small><input value={question.choices.join(" | ")} onChange={(event) => updateReviewQuestion(question.id, { choices: event.target.value.split("|").map((choice) => choice.trim()).filter(Boolean) })} /></label><div className="learning-inline-fields"><label>Answer key<input value={question.answer_key} onChange={(event) => updateReviewQuestion(question.id, { answer_key: event.target.value })} /></label><label>Year levels <small>One or two, separated by commas.</small><input value={question.year_levels.join(", ")} onChange={(event) => updateReviewQuestion(question.id, { year_levels: event.target.value.split(",").map((level) => Number(level.trim())).filter((level) => level >= 1 && level <= 12).slice(0, 2) })} /></label></div><label>Explanation<textarea rows={2} value={question.explanation} onChange={(event) => updateReviewQuestion(question.id, { explanation: event.target.value })} /></label><label>Review notes<textarea rows={2} value={questionFeedback[question.id] ?? question.teacher_feedback ?? ""} onChange={(event) => setQuestionFeedback({ ...questionFeedback, [question.id]: event.target.value })} /></label><div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void saveQuestionFeedback(question)}>Save draft</button><button className="button" type="button" onClick={() => void approveQuestion(reviewQuestions.find((item) => item.id === question.id) ?? question)}>Approve question</button></div></> : <><h3>{question.question_text}</h3>{question.choices.length > 0 && <p>Choices: {question.choices.join(" · ")}</p>}<p><strong>Answer:</strong> {question.answer_key}</p><p>{question.explanation}</p></>}</article>)}</div> : <div className="learning-empty-state"><h2>No {questionBankTab === "drafts" ? "draft" : "approved"} questions yet</h2><p>{questionBankTab === "drafts" ? "Generate questions or import a CSV to start a review queue." : "Approved questions will appear here."}</p></div>}{generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}</section>;
+  }
+
   if (role === "teacher" && section === "question-bank") {
     return (
       <section className="panel learning-workspace" aria-labelledby="learning-page-title">
-        <div className="section-heading"><div><h1 id="learning-page-title">Generate or import a question bank</h1><p className="muted">Create curriculum-aligned material for {organizationName ?? "your organization"}.</p></div></div>
+        <div className="section-heading"><div><h1 id="learning-page-title">Generate questions</h1><p className="muted">Create curriculum-aligned material for {organizationName ?? "your organization"}.</p></div></div>{questionBankNav}
         <div className="learning-availability"><strong>Drafts need teacher review.</strong><span>Generation is sent to the server and saved as a draft in this organization. Do not include student names, contact details, or other personal information in prompts. File import is not connected yet.</span></div>
         <div className="learning-form-grid">
           <form className="learning-card" onSubmit={(event) => void generateQuestionSet(event)}>
@@ -191,6 +294,7 @@ function LearningWorkspace({
             <p className="muted">Describe the skill and objective. You can include a sample question or lesson in the prompt.</p>
             <label>Prompt<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={5} placeholder="Describe what students should learn or practise…" /></label>
             <label>Optional example text<textarea value={exampleText} onChange={(event) => setExampleText(event.target.value)} rows={3} placeholder="Paste an example question or lesson to guide generation" /></label>
+            <label>Optional example file<input type="file" accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx,.csv,application/pdf,image/jpeg,image/png" onChange={(event) => setExampleFile(event.target.files?.[0] ?? null)} /></label><small>PDF, JPEG, PNG, DOCX, XLSX, or CSV · up to 10 MB. Example file contents are processed for this request and are not retained.</small>
             <div className="learning-inline-fields">
               <label>Subject<select value={subjectHint} onChange={(event) => setSubjectHint(event.target.value)}><option value="">Choose from prompt</option>{["math", "english", "science", "chemistry", "physics"].map((subject) => <option key={subject} value={subject}>{subject[0].toUpperCase() + subject.slice(1)}</option>)}</select><small>Use Science when Chemistry and Physics are grouped in this year’s curriculum.</small></label>
               <label>Australian Curriculum year<select value={yearLevel} onChange={(event) => { setYearLevel(event.target.value); if (event.target.value === secondYearLevel) setSecondYearLevel(""); }}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Year {index + 1}</option>)}</select></label>
@@ -203,14 +307,6 @@ function LearningWorkspace({
               <label>Number of questions<select value={questionCount} onChange={(event) => setQuestionCount(event.target.value)}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label>
             </div>
             <div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void analyzeQuestionPrompt()} disabled={!prompt.trim() || !tenantId || !csrfToken || busyAction !== null}>{busyAction === "analyze" ? "Analyzing…" : "Analyze prompt"}</button><button className="button" type="submit" disabled={!prompt.trim() || !tenantId || !csrfToken || busyAction !== null}>{busyAction === "generate" ? "Generating…" : "Generate question bank"}</button></div>
-          </form>
-          <form className="learning-card" onSubmit={(event) => { event.preventDefault(); setFormMessage("Import is not connected yet. Your file has not been uploaded or saved."); }}>
-            <h2>Import a question bank</h2>
-            <p className="muted">Paste questions or choose a text, image, PDF, Word, Excel, or CSV source. Import will create a draft for review once the content service is available.</p>
-            <label>Question bank text<textarea rows={5} placeholder="Paste questions or a sample lesson (optional)" /></label>
-            <label>Source file<input type="file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv" onChange={(event) => setSelectedFile(event.target.files?.[0]?.name ?? "")} /></label>
-            {selectedFile && <p className="muted learning-file-name">Selected locally: {selectedFile}</p>}
-            <button className="button button-quiet" type="submit">Import question bank</button>
           </form>
         </div>
         {generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}

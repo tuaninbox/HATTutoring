@@ -169,11 +169,27 @@ Every question is tagged with one or two Australian Curriculum year levels, neve
 
 ## Lesson and Question Generation
 
-Teachers can request a generated lesson or question bank using a prompt with or without an example. An example may be entered as text or uploaded as an image, PDF, Word document, Excel workbook, or CSV file. The AI uses the supplied example to create similar material that assesses the same skill and objective without reproducing the example. Validate and extract supported file content before sending it to the AI. Generated question banks are saved as tenant-scoped drafts for teacher review; do not publish or assign generated content automatically.
+Teachers can request a generated lesson or question bank using a prompt with or without an example. An example may be entered as text or uploaded as a JPEG/PNG image, text-based PDF, DOCX Word document, XLSX Excel workbook, or CSV file. The AI uses the supplied example to create similar material that assesses the same skill and objective without reproducing the example. Validate and extract supported file content before sending it to the AI. Generated question banks are saved as tenant-scoped drafts for teacher review; do not publish or assign generated content automatically.
+
+The detailed Question Bank navigation, curriculum objective catalog, CSV format, draft review, and per-question approval requirements are defined in [Question Bank Workflow](#question-bank-workflow).
 
 Lessons, exercises, and tests are aligned to the student's Australian Curriculum year level. Generation requests can specify subject, year level, topic, objective, difficulty, and requested item count.
 
 ## Question Generation Requirements
+
+### Question Bank Workflow
+
+The teacher Question Bank menu contains five sections: **Topics**, **Generate**, **Import CSV**, **Draft Questions**, and **Approved Questions**. It is available to authorized Teachers in their organization.
+
+- **Topics:** Show curriculum entries by subject and Australian Curriculum year level. Each entry has a topic, subtopic, and learning objective. Teachers can add organization-scoped entries. Entries are teacher-managed curriculum mappings; the application must not imply that teacher-created entries are an official curriculum source. Avoid duplicate entries for the same organization, subject, year, topic, subtopic, and objective.
+- **Generate:** Let a Teacher submit a prompt with an optional text or supported file example, select the curriculum objective/year level, difficulty, and count, and generate a draft set. Generation does not publish or assign questions.
+- **Import CSV:** Validate and import question rows as drafts. CSV imports do not bypass review or approval.
+- **Draft Questions:** List generated and imported questions awaiting review. A Teacher can edit the question, choices, answer key, explanation, year tags, difficulty, and add review notes. Draft changes and approval actions are audited.
+- **Approved Questions:** List questions that a Teacher approved for subsequent lesson, exercise, or test composition. Approval is per question and records the approving user and time. Approval does not itself assign a question to a student.
+
+Each question remains tagged to one or two year levels. The UI and API validate the same rule. Imported question rows must be checked for supported answer types, answer/choice consistency, year levels, difficulty, and size limits. Keep the source prompt with its draft set for teacher traceability; do not retain uploaded example file bytes or include prompt/example contents in operational logs or audit details.
+
+The CSV import format requires `question_text`, `answer_type`, `answer_key`, `explanation`, `year_levels`, `difficulty_level`, `subject`, `topic`, `subtopic`, and `learning_objective`. `choices` is optional; choices are separated by `|`, and one or two year levels are separated by `;`. A single import file represents one subject, topic, subtopic, and objective. Imports are limited to 2 MB and 200 rows. Imported content is organization-scoped and starts as draft.
 
 When an authorized teacher requests generated content, the AI must analyze the prompt and any supplied example to identify:
 

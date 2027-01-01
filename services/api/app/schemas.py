@@ -476,6 +476,53 @@ QuestionSubject = Literal["math", "english", "science", "chemistry", "physics"]
 QuestionAnswerType = Literal["multiple_choice", "short_text", "numeric", "true_false"]
 
 
+class CurriculumObjectiveCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    subject: QuestionSubject
+    year_level: int = Field(ge=1, le=12)
+    topic: str = Field(min_length=1, max_length=120)
+    subtopic: str = Field(min_length=1, max_length=120)
+    objective: str = Field(min_length=1, max_length=500)
+
+    @field_validator("topic", "subtopic", "objective")
+    @classmethod
+    def trim_curriculum_text(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("Curriculum text cannot be blank")
+        return trimmed
+
+
+class CurriculumObjectiveResponse(CurriculumObjectiveCreate):
+    id: UUID
+
+
+class QuestionReviewUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question_text: str = Field(min_length=1, max_length=1500)
+    answer_type: QuestionAnswerType
+    choices: list[str] = Field(max_length=6)
+    answer_key: str = Field(min_length=1, max_length=2000)
+    explanation: str = Field(min_length=1, max_length=2000)
+    year_levels: list[int] = Field(min_length=1, max_length=2)
+    difficulty_level: int = Field(ge=1, le=5)
+    teacher_feedback: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_review_question(self):
+        if any(level < 1 or level > 12 for level in self.year_levels) or len(set(self.year_levels)) != len(self.year_levels):
+            raise ValueError("Questions must have one or two unique year levels from 1 to 12")
+        if self.answer_type == "multiple_choice" and len(self.choices) < 2:
+            raise ValueError("Multiple choice questions require at least two choices")
+        if self.answer_type == "true_false" and len(self.choices) != 2:
+            raise ValueError("True/false questions require two choices")
+        if self.answer_type in {"multiple_choice", "true_false"} and self.answer_key not in self.choices:
+            raise ValueError("The answer key must match one of the listed choices")
+        if self.answer_type in {"short_text", "numeric"} and self.choices:
+            raise ValueError("Text and numeric questions cannot include choices")
+        return self
+
+
 class QuestionSetAnalyzeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -582,6 +629,11 @@ class QuestionSetQuestionResponse(BaseModel):
     explanation: str
     year_levels: list[int]
     difficulty_level: int
+    status: Literal["draft", "approved"] = "draft"
+    teacher_feedback: str | None = None
+    set_title: str | None = None
+    subject: QuestionSubject | None = None
+    topic: str | None = None
 
 
 class QuestionSetResponse(BaseModel):
@@ -595,4 +647,9 @@ class QuestionSetResponse(BaseModel):
     difficulty_level: int
     status: Literal["draft", "published", "archived"]
     questions: list[QuestionSetQuestionResponse]
+
+
+class QuestionBankPage(BaseModel):
+    items: list[QuestionSetQuestionResponse]
+    total: int
 

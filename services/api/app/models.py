@@ -295,6 +295,7 @@ class QuestionSet(Base):
     topic: Mapped[str] = mapped_column(String(120), nullable=False)
     subtopic: Mapped[str] = mapped_column(String(120), nullable=False)
     learning_objective: Mapped[str] = mapped_column(String(500), nullable=False)
+    source_prompt: Mapped[str | None] = mapped_column(Text)
     year_levels: Mapped[list[int]] = mapped_column(JSON, nullable=False)
     difficulty_level: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
@@ -326,6 +327,10 @@ class Question(Base):
     choices: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     answer_key: Mapped[str] = mapped_column(Text, nullable=False)
     explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    teacher_feedback: Mapped[str | None] = mapped_column(Text)
+    approved_by_user_id: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     year_levels: Mapped[list[int]] = mapped_column(JSON, nullable=False)
     difficulty_level: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -339,7 +344,29 @@ class Question(Base):
         UniqueConstraint("question_set_id", "position", name="uq_questions_set_position"),
         CheckConstraint("answer_type IN ('multiple_choice', 'short_text', 'numeric', 'true_false')", name="ck_questions_answer_type"),
         CheckConstraint("difficulty_level BETWEEN 1 AND 5", name="ck_questions_difficulty"),
+        CheckConstraint("status IN ('draft', 'approved')", name="ck_questions_status"),
         Index("ix_questions_tenant_set", "tenant_id", "question_set_id"),
+        Index("ix_questions_tenant_status", "tenant_id", "status"),
+    )
+
+
+class CurriculumObjective(Base):
+    __tablename__ = "curriculum_objectives"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    subject: Mapped[str] = mapped_column(String(32), nullable=False)
+    year_level: Mapped[int] = mapped_column(Integer, nullable=False)
+    topic: Mapped[str] = mapped_column(String(120), nullable=False)
+    subtopic: Mapped[str] = mapped_column(String(120), nullable=False)
+    objective: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_by_user_id: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        CheckConstraint("subject IN ('math', 'english', 'science', 'chemistry', 'physics')", name="ck_curriculum_objectives_subject"),
+        CheckConstraint("year_level BETWEEN 1 AND 12", name="ck_curriculum_objectives_year"),
+        UniqueConstraint("tenant_id", "subject", "year_level", "topic", "subtopic", "objective", name="uq_curriculum_objective"),
+        Index("ix_curriculum_objectives_tenant_year", "tenant_id", "year_level"),
     )
 
 

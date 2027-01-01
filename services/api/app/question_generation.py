@@ -52,14 +52,21 @@ def _parse_response(
     instructions: str,
     content: dict[str, object],
     request_id: str | None,
+    image_data_url: str | None = None,
 ) -> tuple[T, ProviderMetadata]:
     client, model = _provider_client()
     started_at = perf_counter()
     try:
+        api_input: str | list[dict[str, object]] = json.dumps(content, ensure_ascii=False)
+        if image_data_url:
+            api_input = [{"role": "user", "content": [
+                {"type": "input_text", "text": json.dumps(content, ensure_ascii=False)},
+                {"type": "input_image", "image_url": image_data_url, "detail": "high"},
+            ]}]
         response = client.responses.parse(
             model=model,
             instructions=instructions,
-            input=json.dumps(content, ensure_ascii=False),
+            input=api_input,
             text_format=response_model,
             store=False,
         )
@@ -102,7 +109,7 @@ def _request_context(request: QuestionSetAnalyzeRequest) -> dict[str, object]:
 
 
 def analyze_prompt(
-    request: QuestionSetAnalyzeRequest, request_id: str | None = None
+    request: QuestionSetAnalyzeRequest, request_id: str | None = None, image_data_url: str | None = None
 ) -> tuple[QuestionAnalysisResponse, ProviderMetadata]:
     return _parse_response(
         QuestionAnalysisResponse,
@@ -114,6 +121,7 @@ def analyze_prompt(
         "is an integer from 1 (introductory) to 5 (advanced). Do not include student or teacher personal data.",
         _request_context(request),
         request_id,
+        image_data_url,
     )
 
 
@@ -124,8 +132,9 @@ def _normalize_question(value: str) -> str:
 def generate_question_bank(
     request: QuestionSetGenerationRequest,
     request_id: str | None = None,
+    image_data_url: str | None = None,
 ) -> tuple[QuestionAnalysisResponse, GeneratedQuestionBank, ProviderMetadata]:
-    analysis, analysis_metadata = analyze_prompt(request, request_id)
+    analysis, analysis_metadata = analyze_prompt(request, request_id, image_data_url)
     if request.subject_hint and analysis.subject != request.subject_hint:
         raise QuestionGenerationError("invalid_model_output")
     content = {
@@ -145,6 +154,7 @@ def generate_question_bank(
         "Do not include personal information in generated content.",
         content,
         request_id,
+        image_data_url,
     )
     if len(generated.questions) != request.question_count:
         raise QuestionGenerationError("invalid_model_output")
