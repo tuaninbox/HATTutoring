@@ -97,6 +97,7 @@ function auditDetailsLabel(details: Record<string, unknown> | null): string | nu
 }
 
 type LearningRole = "teacher" | "parent" | "student";
+type QuestionBankTab = "topics" | "generate" | "import" | "drafts" | "approved";
 
 function LearningWorkspace({
   section,
@@ -104,12 +105,16 @@ function LearningWorkspace({
   organizationName,
   tenantId,
   csrfToken,
+  questionBankTab,
+  setQuestionBankTab,
 }: {
   section: Section;
   role: LearningRole;
   organizationName: string | null;
   tenantId: string;
   csrfToken: string;
+  questionBankTab: QuestionBankTab;
+  setQuestionBankTab: (tab: QuestionBankTab) => void;
 }) {
   const [prompt, setPrompt] = useState("");
   const [exampleText, setExampleText] = useState("");
@@ -126,7 +131,6 @@ function LearningWorkspace({
   const [generatedBank, setGeneratedBank] = useState<GeneratedQuestionSet | null>(null);
   const [generationError, setGenerationError] = useState("");
   const [busyAction, setBusyAction] = useState<"analyze" | "generate" | null>(null);
-  const [questionBankTab, setQuestionBankTab] = useState<"topics" | "generate" | "import" | "drafts" | "approved">("generate");
   const [curriculumObjectives, setCurriculumObjectives] = useState<CurriculumObjective[]>([]);
   const [reviewQuestions, setReviewQuestions] = useState<ReviewQuestion[]>([]);
   const [topicYear, setTopicYear] = useState("4");
@@ -287,14 +291,14 @@ function LearningWorkspace({
     return (
       <section className="panel learning-workspace" aria-labelledby="learning-page-title">
         <div className="section-heading"><div><h1 id="learning-page-title">Generate questions</h1><p className="muted">Create curriculum-aligned material for {organizationName ?? "your organization"}.</p></div></div>{questionBankNav}
-        <div className="learning-availability"><strong>Drafts need teacher review.</strong><span>Generation is sent to the server and saved as a draft in this organization. Do not include student names, contact details, or other personal information in prompts. File import is not connected yet.</span></div>
+        <div className="learning-availability"><strong>Drafts need teacher review.</strong><span>Generation is sent to the server and saved as a draft in this organization. Do not include student names, contact details, or other personal information in prompts. CSV question files are handled only in the Import CSV section.</span></div>
         <div className="learning-form-grid">
           <form className="learning-card" onSubmit={(event) => void generateQuestionSet(event)}>
             <h2>Generate from a prompt</h2>
             <p className="muted">Describe the skill and objective. You can include a sample question or lesson in the prompt.</p>
             <label>Prompt<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={5} placeholder="Describe what students should learn or practise…" /></label>
             <label>Optional example text<textarea value={exampleText} onChange={(event) => setExampleText(event.target.value)} rows={3} placeholder="Paste an example question or lesson to guide generation" /></label>
-            <label>Optional example file<input type="file" accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx,.csv,application/pdf,image/jpeg,image/png" onChange={(event) => setExampleFile(event.target.files?.[0] ?? null)} /></label><small>PDF, JPEG, PNG, DOCX, XLSX, or CSV · up to 10 MB. Example file contents are processed for this request and are not retained.</small>
+            <label>Optional example file<input type="file" accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx,application/pdf,image/jpeg,image/png" onChange={(event) => setExampleFile(event.target.files?.[0] ?? null)} /></label><small>PDF, JPEG, PNG, DOCX, or XLSX · up to 10 MB. CSV files are available in Import CSV only. Example file contents are processed for this request and are not retained.</small>
             <div className="learning-inline-fields">
               <label>Subject<select value={subjectHint} onChange={(event) => setSubjectHint(event.target.value)}><option value="">Choose from prompt</option>{["math", "english", "science", "chemistry", "physics"].map((subject) => <option key={subject} value={subject}>{subject[0].toUpperCase() + subject.slice(1)}</option>)}</select><small>Use Science when Chemistry and Physics are grouped in this year’s curriculum.</small></label>
               <label>Australian Curriculum year<select value={yearLevel} onChange={(event) => { setYearLevel(event.target.value); if (event.target.value === secondYearLevel) setSecondYearLevel(""); }}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Year {index + 1}</option>)}</select></label>
@@ -483,6 +487,8 @@ export default function Home() {
   const [backupError, setBackupError] = useState("");
   const [backupRefresh, setBackupRefresh] = useState(0);
   const [section, setSection] = useState<Section>("overview");
+  const [questionBankTab, setQuestionBankTab] = useState<QuestionBankTab>("generate");
+  const [questionBankMenuOpen, setQuestionBankMenuOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -533,19 +539,22 @@ export default function Home() {
   const timezoneOptions = useMemo(() => getTimezoneOptions(timezoneDraft), [timezoneDraft]);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const columnMenuRef = useRef<HTMLDivElement>(null);
+  const questionBankMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!userMenuOpen && !columnMenuOpen) return;
+    if (!userMenuOpen && !columnMenuOpen && !questionBankMenuOpen) return;
     function dismissPopups(event: PointerEvent) {
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (userMenuOpen && !userMenuRef.current?.contains(target)) setUserMenuOpen(false);
       if (columnMenuOpen && !columnMenuRef.current?.contains(target)) setColumnMenuOpen(false);
+      if (questionBankMenuOpen && !questionBankMenuRef.current?.contains(target)) setQuestionBankMenuOpen(false);
     }
     function dismissOnEscape(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setUserMenuOpen(false);
         setColumnMenuOpen(false);
+        setQuestionBankMenuOpen(false);
       }
     }
     document.addEventListener("pointerdown", dismissPopups);
@@ -554,7 +563,7 @@ export default function Home() {
       document.removeEventListener("pointerdown", dismissPopups);
       document.removeEventListener("keydown", dismissOnEscape);
     };
-  }, [columnMenuOpen, userMenuOpen]);
+  }, [columnMenuOpen, questionBankMenuOpen, userMenuOpen]);
 
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
   const hasOperatorRole = user?.memberships.some((membership) => membership.roles.includes("operator")) ?? false;
@@ -1434,7 +1443,12 @@ export default function Home() {
         <a className="brand" href="/" aria-label="AI Tutor home"><img src="/ai-tutor-mark.svg" alt="" />AI Tutor</a>
         {user && primarySections.length > 0 && (
           <nav className="section-nav" aria-label="Main sections">
-            {primarySections.map((item) => <button key={item.key} type="button" className={section === item.key ? "active" : ""} aria-current={section === item.key ? "page" : undefined} onClick={() => setSection(item.key)}>{item.label}</button>)}
+            {primarySections.map((item) => item.key === "question-bank" ? (
+              <div key={item.key} className="section-nav-menu" ref={questionBankMenuRef}>
+                <button type="button" className={section === item.key ? "active" : ""} aria-current={section === item.key ? "page" : undefined} aria-haspopup="menu" aria-expanded={questionBankMenuOpen} onClick={() => setQuestionBankMenuOpen((open) => !open)}>{item.label}<span className="section-nav-chevron" aria-hidden="true">⌄</span></button>
+                {questionBankMenuOpen && <div className="section-submenu" role="menu" aria-label="Question Bank"><span className="section-submenu-heading">Question Bank</span>{([ ["topics", "Topics"], ["generate", "Generate"], ["import", "Import CSV"], ["drafts", "Draft Questions"], ["approved", "Approved Questions"] ] as const).map(([tab, label]) => <button type="button" role="menuitem" key={tab} className={questionBankTab === tab && section === "question-bank" ? "active" : ""} onClick={() => { setQuestionBankTab(tab); setSection("question-bank"); setQuestionBankMenuOpen(false); }}>{label}</button>)}</div>}
+              </div>
+            ) : <button key={item.key} type="button" className={section === item.key ? "active" : ""} aria-current={section === item.key ? "page" : undefined} onClick={() => setSection(item.key)}>{item.label}</button>)}
           </nav>
         )}
         {user && (
@@ -1471,6 +1485,8 @@ export default function Home() {
               organizationName={learningOrganization}
               tenantId={membershipTenantId === "all" ? "" : membershipTenantId}
               csrfToken={csrfToken}
+              questionBankTab={questionBankTab}
+              setQuestionBankTab={setQuestionBankTab}
             />
           )}
           <section className="panel overview-panel" hidden={section !== "overview"}>

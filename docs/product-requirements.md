@@ -169,7 +169,7 @@ Every question is tagged with one or two Australian Curriculum year levels, neve
 
 ## Lesson and Question Generation
 
-Teachers can request a generated lesson or question bank using a prompt with or without an example. An example may be entered as text or uploaded as a JPEG/PNG image, text-based PDF, DOCX Word document, XLSX Excel workbook, or CSV file. The AI uses the supplied example to create similar material that assesses the same skill and objective without reproducing the example. Validate and extract supported file content before sending it to the AI. Generated question banks are saved as tenant-scoped drafts for teacher review; do not publish or assign generated content automatically.
+Teachers can request a generated lesson or question bank using a prompt with or without an example. An example may be entered as text or uploaded as a JPEG/PNG image, text-based PDF, DOCX Word document, or XLSX Excel workbook. CSV is reserved for the dedicated question import flow. The AI uses the supplied example to create similar material that assesses the same skill and objective without reproducing the example. Validate and extract supported file content before sending it to the AI. Generated question banks are saved as tenant-scoped drafts for teacher review; do not publish or assign generated content automatically.
 
 The detailed Question Bank navigation, curriculum objective catalog, CSV format, draft review, and per-question approval requirements are defined in [Question Bank Workflow](#question-bank-workflow).
 
@@ -183,7 +183,7 @@ The teacher Question Bank menu contains five sections: **Topics**, **Generate**,
 
 - **Topics:** Show curriculum entries by subject and Australian Curriculum year level. Each entry has a topic, subtopic, and learning objective. Teachers can add organization-scoped entries. Entries are teacher-managed curriculum mappings; the application must not imply that teacher-created entries are an official curriculum source. Avoid duplicate entries for the same organization, subject, year, topic, subtopic, and objective.
 - **Generate:** Let a Teacher submit a prompt with an optional text or supported file example, select the curriculum objective/year level, difficulty, and count, and generate a draft set. Generation does not publish or assign questions.
-- **Import CSV:** Validate and import question rows as drafts. CSV imports do not bypass review or approval.
+- **Import CSV:** Validate and import question rows as drafts. This section is only for importing questions; it does not generate questions from CSV examples. CSV imports do not bypass review or approval.
 - **Draft Questions:** List generated and imported questions awaiting review. A Teacher can edit the question, choices, answer key, explanation, year tags, difficulty, and add review notes. Draft changes and approval actions are audited.
 - **Approved Questions:** List questions that a Teacher approved for subsequent lesson, exercise, or test composition. Approval is per question and records the approving user and time. Approval does not itself assign a question to a student.
 

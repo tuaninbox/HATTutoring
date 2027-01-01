@@ -1,7 +1,6 @@
 """Bounded extraction for teacher supplied question-generation examples."""
 
 import base64
-import csv
 import io
 from pathlib import PurePath
 from zipfile import BadZipFile, ZipFile
@@ -75,14 +74,8 @@ def process_question_example(filename: str, raw: bytes) -> tuple[str | None, str
                         break
                     parts.append(", ".join(str(value) for value in row if value is not None))
             text = "\n".join(parts)
-        elif extension == ".csv":
-            decoded = raw.decode("utf-8-sig")
-            rows = list(csv.reader(io.StringIO(decoded)))
-            if len(rows) > 500:
-                raise QuestionExampleFileError("CSV examples are limited to 500 rows")
-            text = "\n".join(", ".join(row) for row in rows)
         else:
-            raise QuestionExampleFileError("Supported examples are PDF, JPEG, PNG, DOCX, XLSX, and CSV")
+            raise QuestionExampleFileError("Supported generation examples are PDF, JPEG, PNG, DOCX, and XLSX; use Import CSV to import questions")
     except QuestionExampleFileError:
         raise
     except Exception as exc:

@@ -89,10 +89,17 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .danger-panel { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-color: #ecd5d1; }
 .danger-panel h2 { margin-bottom: 7px; }
 .danger-panel p:last-child { margin-bottom: 0; }
-.section-nav { display: flex; flex: 1 1 auto; min-width: 0; align-self: stretch; align-items: flex-end; justify-content: center; gap: 6px; overflow-x: auto; margin: 0; scrollbar-width: thin; }
+.section-nav { display: flex; flex: 1 1 auto; min-width: 0; align-self: stretch; align-items: flex-end; justify-content: center; gap: 6px; overflow: visible; margin: 0; }
 .section-nav button, .section-nav a { flex: 0 0 auto; color: var(--muted); border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 11px 14px; font-size: 16.5px; font-weight: 700; text-decoration: none; white-space: nowrap; }
 .section-nav button:hover, .section-nav button.active, .section-nav a:hover, .section-nav a.active { color: var(--green); }
 .section-nav button.active, .section-nav a.active { border-bottom-color: var(--green); }
+.section-nav-menu { position: relative; flex: 0 0 auto; align-self: stretch; display: flex; align-items: flex-end; }
+.section-nav-menu > button { display: inline-flex; align-items: center; gap: 6px; }
+.section-nav-chevron { font-size: 18px; line-height: 1; }
+.section-submenu { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; display: grid; min-width: 220px; padding: 7px; border: 1px solid var(--line); border-radius: 11px; background: white; box-shadow: 0 14px 34px rgba(24, 43, 39, .16); }
+.section-nav .section-submenu-heading { padding: 9px 11px 7px; color: var(--muted); font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.section-nav .section-submenu button { width: 100%; min-height: 38px; padding: 8px 11px; border: 0; border-radius: 7px; color: var(--ink); background: transparent; text-align: left; font-size: 14px; font-weight: 650; }
+.section-nav .section-submenu button:hover, .section-nav .section-submenu button.active { border: 0; color: var(--green-dark); background: var(--mint); }
 .learning-workspace { min-width: 0; }
 .learning-workspace h1 { margin: 0; font-size: clamp(24px, 3vw, 31px); letter-spacing: -.8px; }
 .learning-workspace h2 { margin: 0 0 10px; font-size: 20px; }
@@ -125,7 +132,13 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .question-bank-nav button.active { color: var(--green); border-bottom-color: var(--green); }
 .learning-topic-list { display: grid; gap: 10px; max-height: 620px; overflow: auto; }
 .learning-topic-list article { padding: 14px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
-.learning-topic-list article > span { color: var(--muted); font-size: 12px; }
+.learning-topic-list article > span { display: block; margin-bottom: 9px; color: #536760; font-size: 14px; font-weight: 650; line-height: 1.45; }
+.learning-topic-list article label { display: grid; gap: 6px; margin: 12px 0; color: #344842; font-size: 14px; font-weight: 650; line-height: 1.4; }
+.learning-topic-list article label small { color: var(--muted); font-size: 12px; font-weight: 450; }
+.learning-topic-list article input, .learning-topic-list article select { min-height: 42px; font-size: 15px; }
+.learning-topic-list article textarea { width: 100%; min-height: 76px; resize: vertical; border: 1px solid #cbd8d1; border-radius: 8px; padding: 10px 12px; color: var(--ink); background: white; font: inherit; font-size: 15px; line-height: 1.45; }
+.learning-topic-list article label:first-of-type textarea { min-height: 82px; }
+.learning-topic-list article input:focus, .learning-topic-list article select:focus, .learning-topic-list article textarea:focus { border-color: var(--green); outline: none; box-shadow: 0 0 0 3px rgba(13, 107, 85, .12); }
 .learning-topic-list h3 { margin: 6px 0; font-size: 16px; }
 .learning-topic-list p { margin: 5px 0 0; line-height: 1.5; }
 .learning-topic-filters { margin: 10px 0; }
@@ -241,7 +254,7 @@ footer span { padding: 0 7px; color: #b8c5be; }
 @media (max-width: 700px) {
   .shell { width: calc(100% - 28px); }
   .topbar { min-height: 68px; flex-wrap: wrap; gap: 4px 12px; padding: 9px 0; }
-  .section-nav { order: 3; flex: 0 0 100%; justify-content: flex-start; }
+  .section-nav { order: 3; flex: 0 0 100%; flex-wrap: wrap; justify-content: flex-start; }
   .login-layout { grid-template-columns: 1fr; gap: 23px; min-height: auto; padding: 54px 0 50px; }
   .intro h1 { font-size: 45px; }
   .login-panel { padding: 22px; }
@@ -263,5 +276,6 @@ footer span { padding: 0 7px; color: #b8c5be; }
 }
 
 @media (max-width: 900px) {
+  .section-nav { flex-wrap: wrap; justify-content: flex-start; }
   .feedback { left: calc(50% - 80px); width: min(520px, calc(100vw - 190px)); min-width: 0; max-width: min(520px, calc(100vw - 190px)); }
 }
