@@ -24,6 +24,9 @@ type AdminAccount = { user_id: string; username: string; first_name: string; las
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
 type AuditEvent = { id: string; created_at: string; actor_username: string | null; tenant_name: string | null; action: string; event_class: "activity" | "technical_request"; details: Record<string, unknown> | null; resource_type: string; resource_id: string | null; outcome: string; reason: string | null; request_id: string | null; method: string | null; path: string | null; referrer: string | null; client_ip: string | null; user_agent: string | null; status_code: number | null; duration_ms: number | null };
 type AuditPage = { items: AuditEvent[]; total: number; offset: number; limit: number };
+type QuestionAnalysis = { subject: "math" | "english" | "science" | "chemistry" | "physics"; topic: string; subtopic: string; learning_objective: string; required_skills: string[]; suggested_year_levels: number[]; difficulty_level: number; confidence: number };
+type GeneratedQuestion = { id: string; position: number; question_text: string; answer_type: "multiple_choice" | "short_text" | "numeric" | "true_false"; choices: string[]; answer_key: string; explanation: string; year_levels: number[]; difficulty_level: number };
+type GeneratedQuestionSet = { id: string; title: string; subject: QuestionAnalysis["subject"]; topic: string; subtopic: string; learning_objective: string; year_levels: number[]; difficulty_level: number; status: "draft" | "published" | "archived"; questions: GeneratedQuestion[] };
 type BackupJob = { id: string; kind: "backup" | "restore"; status: "queued" | "running" | "succeeded" | "failed" | "expired"; requested_at: string; started_at: string | null; completed_at: string | null; source_backup_id: string | null; size_bytes: number | null; message: string | null };
 type BackupAdministration = { schedule: { enabled: boolean; interval_hours: number; retention_days: number; next_backup_at: string | null }; jobs: BackupJob[] };
 type Section = "overview" | "accounts" | "audit" | "organizations" | "administration" | "settings" | "learn" | "exercise" | "test" | "question-bank" | "learning-report";
@@ -97,37 +100,109 @@ function LearningWorkspace({
   section,
   role,
   organizationName,
+  tenantId,
+  csrfToken,
 }: {
   section: Section;
   role: LearningRole;
   organizationName: string | null;
+  tenantId: string;
+  csrfToken: string;
 }) {
   const [prompt, setPrompt] = useState("");
+  const [exampleText, setExampleText] = useState("");
+  const [subjectHint, setSubjectHint] = useState("");
+  const [topicHint, setTopicHint] = useState("");
+  const [objectiveHint, setObjectiveHint] = useState("");
+  const [yearLevel, setYearLevel] = useState("4");
+  const [secondYearLevel, setSecondYearLevel] = useState("");
+  const [difficultyLevel, setDifficultyLevel] = useState("3");
+  const [questionCount, setQuestionCount] = useState("10");
   const [formMessage, setFormMessage] = useState("");
   const [selectedFile, setSelectedFile] = useState("");
+  const [analysis, setAnalysis] = useState<QuestionAnalysis | null>(null);
+  const [generatedBank, setGeneratedBank] = useState<GeneratedQuestionSet | null>(null);
+  const [generationError, setGenerationError] = useState("");
+  const [busyAction, setBusyAction] = useState<"analyze" | "generate" | null>(null);
   const title = section === "question-bank" ? "Question bank" : section === "learning-report" ? "Learning report" : section[0].toUpperCase() + section.slice(1);
   const isLearningActivity = section === "learn" || section === "exercise" || section === "test";
   const subjects = ["Math", "English", "Science"];
+
+  function generationPayload() {
+    return {
+      prompt,
+      example_text: exampleText.trim() || undefined,
+      subject_hint: subjectHint || undefined,
+      year_levels: [Number(yearLevel), ...(secondYearLevel ? [Number(secondYearLevel)] : [])],
+      topic_hint: topicHint.trim() || undefined,
+      objective_hint: objectiveHint.trim() || undefined,
+    };
+  }
+
+  async function analyzeQuestionPrompt() {
+    setBusyAction("analyze");
+    setGenerationError("");
+    setAnalysis(null);
+    try {
+      const response = await fetch(`/api/v1/tenants/${tenantId}/question-sets/analyze`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify(generationPayload()),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setAnalysis(await response.json() as QuestionAnalysis);
+    } catch (cause) {
+      setGenerationError(cause instanceof Error ? cause.message : "Could not analyze this prompt.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function generateQuestionSet(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusyAction("generate");
+    setGenerationError("");
+    setFormMessage("");
+    setGeneratedBank(null);
+    try {
+      const response = await fetch(`/api/v1/tenants/${tenantId}/question-sets`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ ...generationPayload(), difficulty_level: Number(difficultyLevel), question_count: Number(questionCount) }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setGeneratedBank(await response.json() as GeneratedQuestionSet);
+      setAnalysis(null);
+    } catch (cause) {
+      setGenerationError(cause instanceof Error ? cause.message : "Could not generate this question bank.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
 
   if (role === "teacher" && section === "question-bank") {
     return (
       <section className="panel learning-workspace" aria-labelledby="learning-page-title">
         <div className="section-heading"><div><h1 id="learning-page-title">Generate or import a question bank</h1><p className="muted">Create curriculum-aligned material for {organizationName ?? "your organization"}.</p></div></div>
-        <div className="learning-availability" role="status"><strong>Content service not connected yet.</strong><span>These fields are ready for the workflow, but nothing will be uploaded, generated, or saved until the content API is available.</span></div>
+        <div className="learning-availability"><strong>Drafts need teacher review.</strong><span>Generation is sent to the server and saved as a draft in this organization. Do not include student names, contact details, or other personal information in prompts. File import is not connected yet.</span></div>
         <div className="learning-form-grid">
-          <form className="learning-card" onSubmit={(event) => { event.preventDefault(); setFormMessage("Generation is not connected yet. Your prompt has not been sent or saved."); }}>
+          <form className="learning-card" onSubmit={(event) => void generateQuestionSet(event)}>
             <h2>Generate from a prompt</h2>
             <p className="muted">Describe the skill and objective. You can include a sample question or lesson in the prompt.</p>
             <label>Prompt<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={5} placeholder="Describe what students should learn or practise…" /></label>
+            <label>Optional example text<textarea value={exampleText} onChange={(event) => setExampleText(event.target.value)} rows={3} placeholder="Paste an example question or lesson to guide generation" /></label>
             <div className="learning-inline-fields">
-              <label>Subject<input placeholder="Math, English, or curriculum-aligned Science" /></label>
-              <label>Australian Curriculum year<select defaultValue="4">{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Year {index + 1}</option>)}</select></label>
+              <label>Subject<select value={subjectHint} onChange={(event) => setSubjectHint(event.target.value)}><option value="">Choose from prompt</option>{["math", "english", "science", "chemistry", "physics"].map((subject) => <option key={subject} value={subject}>{subject[0].toUpperCase() + subject.slice(1)}</option>)}</select><small>Use Science when Chemistry and Physics are grouped in this year’s curriculum.</small></label>
+              <label>Australian Curriculum year<select value={yearLevel} onChange={(event) => { setYearLevel(event.target.value); if (event.target.value === secondYearLevel) setSecondYearLevel(""); }}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Year {index + 1}</option>)}</select></label>
             </div>
+            <label>Optional second year level<select value={secondYearLevel} onChange={(event) => setSecondYearLevel(event.target.value)}><option value="">No second year</option>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1} disabled={String(index + 1) === yearLevel}>Year {index + 1}</option>)}</select><small>Questions can be tagged for one or two year levels.</small></label>
+            <label>Topic<input value={topicHint} onChange={(event) => setTopicHint(event.target.value)} maxLength={120} placeholder="For example, multiplication" /></label>
+            <label>Learning objective<input value={objectiveHint} onChange={(event) => setObjectiveHint(event.target.value)} maxLength={500} placeholder="What should students learn? (optional)" /></label>
             <div className="learning-inline-fields">
-              <label>Topic<input placeholder="For example, multiplication" /></label>
-              <label>Number of questions<select defaultValue="10"><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label>
+              <label>Difficulty<select value={difficultyLevel} onChange={(event) => setDifficultyLevel(event.target.value)}>{[1, 2, 3, 4, 5].map((level) => <option value={level} key={level}>{level} · {level === 1 ? "Introductory" : level === 5 ? "Advanced" : "Developing"}</option>)}</select></label>
+              <label>Number of questions<select value={questionCount} onChange={(event) => setQuestionCount(event.target.value)}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label>
             </div>
-            <button className="button" type="submit" disabled={!prompt.trim()}>Generate question bank</button>
+            <div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void analyzeQuestionPrompt()} disabled={!prompt.trim() || !tenantId || !csrfToken || busyAction !== null}>{busyAction === "analyze" ? "Analyzing…" : "Analyze prompt"}</button><button className="button" type="submit" disabled={!prompt.trim() || !tenantId || !csrfToken || busyAction !== null}>{busyAction === "generate" ? "Generating…" : "Generate question bank"}</button></div>
           </form>
           <form className="learning-card" onSubmit={(event) => { event.preventDefault(); setFormMessage("Import is not connected yet. Your file has not been uploaded or saved."); }}>
             <h2>Import a question bank</h2>
@@ -138,8 +213,11 @@ function LearningWorkspace({
             <button className="button button-quiet" type="submit">Import question bank</button>
           </form>
         </div>
+        {generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}
+        {analysis && <article className="learning-analysis"><h2>Prompt analysis</h2><dl><div><dt>Subject</dt><dd>{analysis.subject}</dd></div><div><dt>Topic</dt><dd>{analysis.topic}{analysis.subtopic ? ` · ${analysis.subtopic}` : ""}</dd></div><div><dt>Objective</dt><dd>{analysis.learning_objective}</dd></div><div><dt>Year level</dt><dd>{analysis.suggested_year_levels.map((level) => `Year ${level}`).join(", ")}</dd></div><div><dt>Difficulty</dt><dd>{analysis.difficulty_level} / 5</dd></div><div><dt>Confidence</dt><dd>{Math.round(analysis.confidence * 100)}%</dd></div></dl><p className="muted">Required skills: {analysis.required_skills.join(", ")}</p></article>}
+        {generatedBank && <article className="learning-generated-bank"><div className="section-heading"><div><h2>{generatedBank.title}</h2><p className="muted">Draft · {generatedBank.questions.length} questions · {generatedBank.year_levels.map((level) => `Year ${level}`).join(", ")}</p></div></div><p className="learning-objective">{generatedBank.learning_objective}</p><ol>{generatedBank.questions.map((question) => <li key={question.id}><div className="learning-question"><strong>{question.question_text}</strong><span>{question.answer_type.replaceAll("_", " ")} · difficulty {question.difficulty_level}</span></div>{question.choices.length > 0 && <ul>{question.choices.map((choice) => <li key={choice}>{choice}</li>)}</ul>}<p><strong>Answer key:</strong> {question.answer_key}</p><p><strong>Explanation:</strong> {question.explanation}</p></li>)}</ol></article>}
         {formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}
-        <p className="scope-note">Use Science when the selected year curriculum groups Chemistry and Physics. Subject mapping follows the year-level curriculum.</p>
+        <p className="scope-note">Questions carry one or two year tags and remain drafts until reviewed. Student access is checked server-side against the student’s year level and lower.</p>
         <p className="scope-note">Questions will be tagged for no more than two Australian Curriculum year levels. Student access must be checked by the API for their current year level and below.</p>
       </section>
     );
@@ -1292,7 +1370,13 @@ export default function Home() {
             </section>
           )}
           {learningRole && learningSections.some((item) => item.key === section) && (
-            <LearningWorkspace section={section} role={learningRole} organizationName={learningOrganization} />
+            <LearningWorkspace
+              section={section}
+              role={learningRole}
+              organizationName={learningOrganization}
+              tenantId={membershipTenantId === "all" ? "" : membershipTenantId}
+              csrfToken={csrfToken}
+            />
           )}
           <section className="panel overview-panel" hidden={section !== "overview"}>
             {overviewAudience === "admin" || overviewAudience === "operator" ? (

@@ -28,6 +28,8 @@ from app.models import (
     ParentStudentLink,
     Permission,
     PlatformRoleGrant,
+    Question,
+    QuestionSet,
     Role,
     RolePermission,
     StudentProfile,
@@ -70,7 +72,13 @@ from app.schemas import (
     UpdateStudentYearLevelRequest,
     UpdateTenantRequest,
     UpdateTimezoneRequest,
+    QuestionAnalysisResponse,
+    QuestionSetAnalyzeRequest,
+    QuestionSetGenerationRequest,
+    QuestionSetQuestionResponse,
+    QuestionSetResponse,
 )
+from app.question_generation import QuestionGenerationError, analyze_prompt, generate_question_bank
 from app.security import (
     as_utc,
     clear_auth_cookie,
@@ -2813,6 +2821,196 @@ def get_tenant_role_codes(db: Session, user_id: UUID, tenant_id: UUID) -> set[st
                 Role.scope == "tenant",
             )
         )
+    )
+
+
+def require_teacher_question_bank_access(
+    db: Session, actor_user_id: UUID, tenant_id: UUID
+) -> None:
+    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)))
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    allowed = (
+        "teacher" in get_tenant_role_codes(db, actor_user_id, tenant_id)
+        and user_has_tenant_permission(db, actor_user_id, tenant_id, "add_question_tenant")
+    )
+    if not allowed:
+        add_audit_event(
+            db,
+            "authorization_denied",
+            "question_set",
+            actor_user_id=actor_user_id,
+            tenant_id=tenant_id,
+            outcome="failure",
+            reason="teacher_question_bank_permission_required",
+        )
+        db.commit()
+        raise HTTPException(status_code=403, detail="Teacher access is required for this organization")
+
+
+def question_generation_http_error(error: QuestionGenerationError) -> HTTPException:
+    if error.code == "provider_configuration":
+        return HTTPException(status_code=503, detail="Question generation is not configured")
+    if error.code == "provider_rate_limited":
+        return HTTPException(status_code=429, detail="Question generation is temporarily rate limited")
+    if error.code == "provider_unavailable":
+        return HTTPException(status_code=503, detail="Question generation is temporarily unavailable")
+    if error.code == "copied_example":
+        return HTTPException(status_code=502, detail="Generated content did not meet originality checks")
+    return HTTPException(status_code=502, detail="Question generation returned invalid content")
+
+
+@app.post(
+    "/api/v1/tenants/{tenant_id}/question-sets/analyze",
+    response_model=QuestionAnalysisResponse,
+)
+def analyze_question_set_prompt(
+    tenant_id: str,
+    payload: QuestionSetAnalyzeRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> QuestionAnalysisResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    db.commit()
+    try:
+        analysis, _ = analyze_prompt(payload, getattr(request.state, "request_id", None))
+    except QuestionGenerationError as exc:
+        add_audit_event(
+            db,
+            "question_prompt_analysis_failed",
+            "question_set",
+            actor_user_id=auth.user.id,
+            tenant_id=tenant_uuid,
+            outcome="failure",
+            reason=exc.code,
+        )
+        db.commit()
+        raise question_generation_http_error(exc) from exc
+    add_audit_event(
+        db,
+        "question_prompt_analyzed",
+        "question_set",
+        actor_user_id=auth.user.id,
+        tenant_id=tenant_uuid,
+        details={"subject": analysis.subject, "suggested_year_levels": analysis.suggested_year_levels},
+    )
+    db.commit()
+    return analysis
+
+
+@app.post(
+    "/api/v1/tenants/{tenant_id}/question-sets",
+    response_model=QuestionSetResponse,
+    status_code=201,
+)
+def generate_tenant_question_set(
+    tenant_id: str,
+    payload: QuestionSetGenerationRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> QuestionSetResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    db.commit()
+    try:
+        analysis, generated, metadata = generate_question_bank(
+            payload, getattr(request.state, "request_id", None)
+        )
+    except QuestionGenerationError as exc:
+        add_audit_event(
+            db,
+            "question_bank_generation_failed",
+            "question_set",
+            actor_user_id=auth.user.id,
+            tenant_id=tenant_uuid,
+            outcome="failure",
+            reason=exc.code,
+            details={"requested_question_count": payload.question_count},
+        )
+        db.commit()
+        raise question_generation_http_error(exc) from exc
+
+    question_set = QuestionSet(
+        tenant_id=tenant_uuid,
+        created_by_user_id=auth.user.id,
+        title=generated.title,
+        subject=analysis.subject,
+        topic=analysis.topic,
+        subtopic=analysis.subtopic,
+        learning_objective=analysis.learning_objective,
+        year_levels=payload.year_levels,
+        difficulty_level=payload.difficulty_level,
+        status="draft",
+        schema_version="question-bank.v1",
+        provider_model=metadata.model,
+        provider_response_id=metadata.response_id,
+        generation_duration_ms=metadata.duration_ms,
+        input_tokens=metadata.input_tokens,
+        output_tokens=metadata.output_tokens,
+    )
+    db.add(question_set)
+    db.flush()
+    question_rows: list[Question] = []
+    for position, draft in enumerate(generated.questions, start=1):
+        row = Question(
+            tenant_id=tenant_uuid,
+            question_set_id=question_set.id,
+            position=position,
+            question_text=draft.question_text,
+            answer_type=draft.answer_type,
+            choices=draft.choices,
+            answer_key=draft.answer_key,
+            explanation=draft.explanation,
+            year_levels=draft.year_levels,
+            difficulty_level=draft.difficulty_level,
+        )
+        db.add(row)
+        question_rows.append(row)
+    add_audit_event(
+        db,
+        "question_bank_generated",
+        "question_set",
+        actor_user_id=auth.user.id,
+        tenant_id=tenant_uuid,
+        resource_id=question_set.id,
+        details={
+            "question_count": len(question_rows),
+            "subject": analysis.subject,
+            "year_levels": payload.year_levels,
+            "difficulty_level": payload.difficulty_level,
+            "status": "draft",
+        },
+    )
+    db.commit()
+    return QuestionSetResponse(
+        id=question_set.id,
+        title=question_set.title,
+        subject=analysis.subject,
+        topic=analysis.topic,
+        subtopic=analysis.subtopic,
+        learning_objective=analysis.learning_objective,
+        year_levels=payload.year_levels,
+        difficulty_level=payload.difficulty_level,
+        status="draft",
+        questions=[
+            QuestionSetQuestionResponse(
+                id=row.id,
+                position=row.position,
+                question_text=row.question_text,
+                answer_type=row.answer_type,
+                choices=row.choices,
+                answer_key=row.answer_key,
+                explanation=row.explanation,
+                year_levels=row.year_levels,
+                difficulty_level=row.difficulty_level,
+            )
+            for row in question_rows
+        ],
     )
 
 

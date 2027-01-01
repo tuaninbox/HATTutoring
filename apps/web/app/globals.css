@@ -112,6 +112,21 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .learning-card input[type="file"] { min-height: 46px; padding: 7px; font-size: 14px; }
 .learning-inline-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .learning-form-message { margin: 14px 0 0; padding: 11px 13px; border-left: 3px solid #b88624; border-radius: 5px; background: #fffaf0; color: #644d1d; font-size: 14px; }
+.learning-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; margin-top: 5px; }
+.learning-analysis, .learning-generated-bank { margin-top: 18px; padding: 18px; border: 1px solid var(--line); border-radius: 11px; background: #fbfdfb; }
+.learning-analysis h2, .learning-generated-bank h2 { margin-bottom: 12px; }
+.learning-analysis dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 9px; margin: 0; }
+.learning-analysis dl div { min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.learning-analysis dt { color: var(--muted); font-size: 12px; font-weight: 700; text-transform: uppercase; }
+.learning-analysis dd { margin: 5px 0 0; overflow-wrap: anywhere; font-size: 14px; }
+.learning-analysis > p { margin-bottom: 0; font-size: 14px; }
+.learning-generated-bank ol { display: grid; gap: 13px; padding-left: 23px; }
+.learning-generated-bank ol > li { padding: 14px; border: 1px solid var(--line); border-radius: 9px; background: white; }
+.learning-generated-bank ol > li > p { margin: 10px 0 0; font-size: 14px; line-height: 1.5; }
+.learning-generated-bank ul { margin: 10px 0; padding-left: 22px; font-size: 14px; }
+.learning-objective { color: var(--muted); font-size: 14px; }
+.learning-question { display: grid; gap: 5px; }
+.learning-question span { color: var(--muted); font-size: 12px; text-transform: capitalize; }
 .learning-file-name { overflow-wrap: anywhere; font-size: 14px; }
 .learning-year-note { margin: 20px 0; padding: 14px 16px; border: 1px solid #b8d7c5; border-radius: 10px; background: #f0f8f3; color: #254c3b; font-size: 15px; line-height: 1.5; }
 .learning-subject-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 11px; margin: 15px 0 20px; }

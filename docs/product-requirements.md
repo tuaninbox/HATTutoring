@@ -169,7 +169,7 @@ Every question is tagged with one or two Australian Curriculum year levels, neve
 
 ## Lesson and Question Generation
 
-Teachers can request a generated lesson or question bank using a prompt with or without an example. An example may be entered as text or uploaded as an image, PDF, Word document, Excel workbook, or CSV file. The AI uses the supplied example to create similar material that assesses the same skill and objective without reproducing the example. Validate and extract supported file content before sending it to the AI.
+Teachers can request a generated lesson or question bank using a prompt with or without an example. An example may be entered as text or uploaded as an image, PDF, Word document, Excel workbook, or CSV file. The AI uses the supplied example to create similar material that assesses the same skill and objective without reproducing the example. Validate and extract supported file content before sending it to the AI. Generated question banks are saved as tenant-scoped drafts for teacher review; do not publish or assign generated content automatically.
 
 Lessons, exercises, and tests are aligned to the student's Australian Curriculum year level. Generation requests can specify subject, year level, topic, objective, difficulty, and requested item count.
 

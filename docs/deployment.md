@@ -35,9 +35,12 @@ COOKIE_SECURE=true
 TRUSTED_PROXY_CONFIGURED=true
 TRUSTED_PROXY_TOKEN=replace-with-a-random-secret
 TRUST_PROXY_CLIENT_IP=true
+OPENAI_API_KEY=replace-with-a-server-side-OpenAI-key
+OPENAI_MODEL=gpt-6.3-astra
+OPENAI_TIMEOUT_SECONDS=60
 ```
 
-Generate the shared proxy token with `openssl rand -hex 32`. The audit page uses the validated client address forwarded by Nginx only when the BFF receives this token from the configured proxy. Direct requests to the web service on port 3000 continue to work, but do not get to supply a trusted address. If the token or either proxy setting is unset, new audit events leave the IP blank instead of recording a proxy address. If Nginx is behind another proxy or load balancer, configure Nginx real-IP handling with only that upstream's trusted source CIDRs, then keep Nginx forwarding the resolved `$remote_addr`. Recreate the app containers after changing these settings; older audit rows keep the address recorded at the time.
+Generate the shared proxy token with `openssl rand -hex 32`. Keep `OPENAI_API_KEY` in the server-side `.env`; never put it in the web app, browser, or repository. Question generation returns a configuration error until a valid key is set. The model can be changed with `OPENAI_MODEL`. The audit page uses the validated client address forwarded by Nginx only when the BFF receives this token from the configured proxy. Direct requests to the web service on port 3000 continue to work, but do not get to supply a trusted address. If the token or either proxy setting is unset, new audit events leave the IP blank instead of recording a proxy address. If Nginx is behind another proxy or load balancer, configure Nginx real-IP handling with only that upstream's trusted source CIDRs, then keep Nginx forwarding the resolved `$remote_addr`. Recreate the app containers after changing these settings; older audit rows keep the address recorded at the time.
 
 Keep `.env` on the server and set its permissions:
 

@@ -284,6 +284,65 @@ class StudentProfile(Base):
     )
 
 
+class QuestionSet(Base):
+    __tablename__ = "question_sets"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    created_by_user_id: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    subject: Mapped[str] = mapped_column(String(32), nullable=False)
+    topic: Mapped[str] = mapped_column(String(120), nullable=False)
+    subtopic: Mapped[str] = mapped_column(String(120), nullable=False)
+    learning_objective: Mapped[str] = mapped_column(String(500), nullable=False)
+    year_levels: Mapped[list[int]] = mapped_column(JSON, nullable=False)
+    difficulty_level: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    schema_version: Mapped[str] = mapped_column(String(32), nullable=False, default="question-bank.v1")
+    provider_model: Mapped[str] = mapped_column(String(120), nullable=False)
+    provider_response_id: Mapped[str | None] = mapped_column(String(120))
+    generation_duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        UniqueConstraint("id", "tenant_id", name="uq_question_sets_id_tenant"),
+        CheckConstraint("subject IN ('math', 'english', 'science', 'chemistry', 'physics')", name="ck_question_sets_subject"),
+        CheckConstraint("difficulty_level BETWEEN 1 AND 5", name="ck_question_sets_difficulty"),
+        CheckConstraint("status IN ('draft', 'published', 'archived')", name="ck_question_sets_status"),
+        Index("ix_question_sets_tenant_created", "tenant_id", "created_at"),
+    )
+
+
+class Question(Base):
+    __tablename__ = "questions"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    question_set_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    question_text: Mapped[str] = mapped_column(Text, nullable=False)
+    answer_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    choices: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    answer_key: Mapped[str] = mapped_column(Text, nullable=False)
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    year_levels: Mapped[list[int]] = mapped_column(JSON, nullable=False)
+    difficulty_level: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["question_set_id", "tenant_id"],
+            ["question_sets.id", "question_sets.tenant_id"],
+            ondelete="CASCADE",
+            name="fk_questions_set_tenant",
+        ),
+        UniqueConstraint("question_set_id", "position", name="uq_questions_set_position"),
+        CheckConstraint("answer_type IN ('multiple_choice', 'short_text', 'numeric', 'true_false')", name="ck_questions_answer_type"),
+        CheckConstraint("difficulty_level BETWEEN 1 AND 5", name="ck_questions_difficulty"),
+        Index("ix_questions_tenant_set", "tenant_id", "question_set_id"),
+    )
+
+
 class ParentStudentLink(Base):
     __tablename__ = "parent_student_links"
 

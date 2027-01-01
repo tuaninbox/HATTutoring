@@ -471,3 +471,128 @@ class ArchiveResponse(BaseModel):
     archived_at: str
     purge_after: str
 
+
+QuestionSubject = Literal["math", "english", "science", "chemistry", "physics"]
+QuestionAnswerType = Literal["multiple_choice", "short_text", "numeric", "true_false"]
+
+
+class QuestionSetAnalyzeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(min_length=10, max_length=5000)
+    example_text: str | None = Field(default=None, max_length=12000)
+    subject_hint: QuestionSubject | None = None
+    year_levels: list[int] = Field(default_factory=list, max_length=2)
+    topic_hint: str | None = Field(default=None, max_length=120)
+    objective_hint: str | None = Field(default=None, max_length=500)
+
+    @field_validator("prompt")
+    @classmethod
+    def trim_prompt(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 10:
+            raise ValueError("Prompt must contain at least 10 non-space characters")
+        return normalized
+
+    @field_validator("example_text", "topic_hint", "objective_hint")
+    @classmethod
+    def trim_optional_text(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+    @field_validator("year_levels")
+    @classmethod
+    def validate_year_levels(cls, values: list[int]) -> list[int]:
+        if any(level < 1 or level > 12 for level in values):
+            raise ValueError("Year levels must be between 1 and 12")
+        if len(values) != len(set(values)):
+            raise ValueError("Year levels must be unique")
+        return values
+
+
+class QuestionSetGenerationRequest(QuestionSetAnalyzeRequest):
+    year_levels: list[int] = Field(min_length=1, max_length=2)
+    difficulty_level: int = Field(ge=1, le=5)
+    question_count: int = Field(ge=1, le=20)
+
+
+class QuestionAnalysisResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject: QuestionSubject
+    topic: str = Field(min_length=1, max_length=120)
+    subtopic: str = Field(min_length=1, max_length=120)
+    learning_objective: str = Field(min_length=1, max_length=500)
+    required_skills: list[str] = Field(min_length=1, max_length=8)
+    suggested_year_levels: list[int] = Field(min_length=1, max_length=2)
+    difficulty_level: int = Field(ge=1, le=5)
+    confidence: float = Field(ge=0, le=1)
+
+    @field_validator("suggested_year_levels")
+    @classmethod
+    def analysis_year_levels_are_valid(cls, values: list[int]) -> list[int]:
+        if any(level < 1 or level > 12 for level in values) or len(values) != len(set(values)):
+            raise ValueError("Analysis must return one or two unique year levels from 1 to 12")
+        return values
+
+
+class GeneratedQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question_text: str = Field(min_length=1, max_length=1500)
+    answer_type: QuestionAnswerType
+    choices: list[str] = Field(max_length=6)
+    answer_key: str = Field(min_length=1, max_length=2000)
+    explanation: str = Field(min_length=1, max_length=2000)
+    year_levels: list[int] = Field(min_length=1, max_length=2)
+    difficulty_level: int = Field(ge=1, le=5)
+
+    @model_validator(mode="after")
+    def validate_question_fields(self):
+        if any(level < 1 or level > 12 for level in self.year_levels):
+            raise ValueError("Question year levels must be between 1 and 12")
+        if len(self.year_levels) != len(set(self.year_levels)):
+            raise ValueError("Question year levels must be unique")
+        if self.answer_type == "multiple_choice" and len(self.choices) < 2:
+            raise ValueError("Multiple choice questions require at least two choices")
+        if self.answer_type == "true_false" and len(self.choices) != 2:
+            raise ValueError("True/false questions require two choices")
+        if len(self.choices) != len(set(self.choices)):
+            raise ValueError("Question choices must be unique")
+        if self.answer_type in {"multiple_choice", "true_false"} and self.answer_key not in self.choices:
+            raise ValueError("The answer key must match one of the listed choices")
+        if self.answer_type in {"short_text", "numeric"} and self.choices:
+            raise ValueError("Text and numeric questions cannot include choices")
+        return self
+
+
+class GeneratedQuestionBank(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=160)
+    questions: list[GeneratedQuestion] = Field(min_length=1, max_length=20)
+
+
+class QuestionSetQuestionResponse(BaseModel):
+    id: UUID
+    position: int
+    question_text: str
+    answer_type: QuestionAnswerType
+    choices: list[str]
+    answer_key: str
+    explanation: str
+    year_levels: list[int]
+    difficulty_level: int
+
+
+class QuestionSetResponse(BaseModel):
+    id: UUID
+    title: str
+    subject: QuestionSubject
+    topic: str
+    subtopic: str
+    learning_objective: str
+    year_levels: list[int]
+    difficulty_level: int
+    status: Literal["draft", "published", "archived"]
+    questions: list[QuestionSetQuestionResponse]
+

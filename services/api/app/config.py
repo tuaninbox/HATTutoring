@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_secret_key: SecretStr = SecretStr("local-development-key-change-before-deploy-32")
     database_url: str = "postgresql+psycopg://ai_tutor:ai_tutor@localhost:5432/ai_tutor"
+    openai_api_key: SecretStr | None = None
+    openai_model: str = "gpt-6.3-astra"
+    openai_timeout_seconds: int = Field(default=60, ge=10, le=180)
     public_origin: str = "http://localhost:3000"
     cookie_secure: bool = True
     trust_proxy_client_ip: bool = False
