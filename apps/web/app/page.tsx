@@ -999,7 +999,7 @@ export default function Home() {
 
       {error && <p className="feedback feedback-error" role="alert">{error}</p>}
       {notice && !error && <p className="feedback feedback-success" role="status">{notice}</p>}
-      <footer>AI Tutor <span>•</span> Secure account access</footer>
+      <footer>AI Tutor <span>•</span> Personalized guidance. Confident learning.</footer>
       <ConfirmDialog open={Boolean(confirmRequest)} title={confirmRequest?.title ?? "Confirm action"} message={confirmRequest?.message ?? ""} confirmLabel={confirmRequest?.confirmLabel} danger={confirmRequest?.danger} busy={busy} onCancel={() => setConfirmRequest(null)} onConfirm={() => confirmRequest?.onConfirm()} />
     </main>
   );
