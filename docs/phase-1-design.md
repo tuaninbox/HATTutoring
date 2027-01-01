@@ -431,4 +431,4 @@ The Edit account heading uses the same 25px font, weight, and letter spacing as 
 
 Admins see an Account archive retention (days) value for each organization and can update it inline on the Organizations page. Other roles do not receive or see this setting. `ARCHIVE_RETENTION_DAYS` is the deployment default for newly created organizations. When archiving a user with multiple active memberships, use the longest organization retention value; retain that computed purge date on the archive record. Changing an organization's setting affects future archives only.
 
-All success and error notifications appear as prominent, high-contrast boxes at the top center above the primary navigation, with a clear status icon and heading. They automatically disappear after five seconds.
+All success and error notifications appear as compact, high-contrast boxes near the top center above the primary navigation, with a clear status icon and heading. Keep them short enough not to cover the signed-in user menu, allow extra width to reduce wrapping, and align the Close control at the far right edge. They automatically disappear after five seconds.
