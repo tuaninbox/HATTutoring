@@ -47,7 +47,7 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .button-wide { width: 100%; margin-top: 7px; }
 .welcome { padding: 50px 0 28px; }
 .welcome h1 { font-size: clamp(35px, 5vw, 50px); margin-bottom: 8px; }
-.welcome h1.edit-account-title { font-size: clamp(35px, 5vw, 50px); }
+.welcome h1.edit-account-title { font: 700 25px ui-sans-serif, system-ui, sans-serif; letter-spacing: -.7px; }
 .welcome .muted { margin: 0; }
 .panel + .panel { margin-top: 20px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }

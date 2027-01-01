@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { ConfirmDialog } from "../../../ConfirmDialog";
 import { FeedbackToast } from "../../../FeedbackToast";
 
@@ -25,6 +25,7 @@ async function readError(response: Response): Promise<string> {
 
 export default function EditAccountPage() {
   const { userId } = useParams<{ userId: string }>();
+  const router = useRouter();
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [tenantId, setTenantId] = useState("");
   const [tenants, setTenants] = useState<Tenant[]>([]);
@@ -296,7 +297,7 @@ export default function EditAccountPage() {
               </div>
             </div>
             {!isAdmin && !isOperator && tenantAccount && <p className="scope-note">Teachers can manage Parent and Student accounts only. Guardian linking is available to authorized administrators and operators.</p>}
-            <div className="form-actions account-create-actions"><button className="button" type="submit" disabled={busy || !account.is_active || (isTenantAccount ? !canEditUsername && !canLinkStudent : !isAdmin) || (canLinkStudent && studentUserId !== "" && !guardianAttested)}>{busy ? "Saving…" : "Save account"}</button><a className="button button-quiet" href="/?section=accounts">Close</a></div>
+            <div className="form-actions account-create-actions"><button className="button" type="submit" disabled={busy || !account.is_active || (isTenantAccount ? !canEditUsername && !canLinkStudent : !isAdmin) || (canLinkStudent && studentUserId !== "" && !guardianAttested)}>{busy ? "Saving…" : "Save account"}</button><button type="button" className="button button-quiet" disabled={busy} onClick={() => router.push("/?section=accounts")}>Close</button></div>
           </form>
         </>
       ) : null}
