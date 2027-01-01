@@ -17,6 +17,7 @@ from app.audit import add_audit_event, reset_audit_request_context, set_audit_re
 from app.auth import AuthContext, parse_tenant_id, require_auth
 from app.config import get_settings
 from app.db import SessionLocal, get_db
+from app.logging_config import configure_logging
 from app.models import (
     AccountArchive,
     AuthSession,
@@ -94,8 +95,9 @@ from app.security import (
     verify_password,
 )
 
-logger = logging.getLogger("ai_tutor.api")
 settings = get_settings()
+configure_logging(settings.app_env)
+logger = logging.getLogger("ai_tutor.api")
 
 
 app = FastAPI(title="AI Tutor API", version="0.1.0")
