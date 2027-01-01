@@ -142,6 +142,8 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .learning-topic-list h3 { margin: 6px 0; font-size: 16px; }
 .learning-topic-list p { margin: 5px 0 0; line-height: 1.5; }
 .learning-topic-filters { margin: 10px 0; }
+.csv-header-note { display: block; overflow-wrap: anywhere; margin: 7px 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: #24483d; background: #f1f8f3; font-size: 13px; font-weight: 700; }
+.organization-topics-heading { margin-top: 24px !important; padding-top: 18px; border-top: 1px solid var(--line); }
 .learning-objective { color: var(--muted); font-size: 14px; }
 .learning-question { display: grid; gap: 5px; }
 .learning-question span { color: var(--muted); font-size: 12px; text-transform: capitalize; }

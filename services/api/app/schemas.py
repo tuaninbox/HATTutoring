@@ -497,6 +497,11 @@ class CurriculumObjectiveResponse(CurriculumObjectiveCreate):
     id: UUID
 
 
+class CurriculumObjectiveImportResponse(BaseModel):
+    imported: int
+    duplicates_skipped: int
+
+
 class QuestionReviewUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question_text: str = Field(min_length=1, max_length=1500)

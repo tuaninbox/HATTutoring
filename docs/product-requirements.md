@@ -179,11 +179,11 @@ Lessons, exercises, and tests are aligned to the student's Australian Curriculum
 
 ### Question Bank Workflow
 
-The teacher Question Bank menu contains five sections: **Topics**, **Generate**, **Import CSV**, **Draft Questions**, and **Approved Questions**. It is available to authorized Teachers in their organization.
+The teacher Question Bank menu contains five sections: **Topics**, **Generate**, **Import**, **Draft Questions**, and **Approved Questions**. It is available to authorized Teachers in their organization.
 
-- **Topics:** Show curriculum entries by subject and Australian Curriculum year level. Each entry has a topic, subtopic, and learning objective. Teachers can add organization-scoped entries. Entries are teacher-managed curriculum mappings; the application must not imply that teacher-created entries are an official curriculum source. Avoid duplicate entries for the same organization, subject, year, topic, subtopic, and objective.
+- **Topics:** Show curriculum entries by subject and Australian Curriculum year level. Each entry has a topic, subtopic, and learning objective. Teachers can add entries manually or import a CSV with the exact header `subject,year_level,topic,subtopic,objective`. Accept supported subjects and Year 1–12, skip duplicates, and scope entries to the organization. Entries are teacher-managed curriculum mappings; the application must not imply that teacher-created entries are an official curriculum source.
 - **Generate:** Let a Teacher submit a prompt with an optional text or supported file example, select the curriculum objective/year level, difficulty, and count, and generate a draft set. Generation does not publish or assign questions.
-- **Import CSV:** Validate and import question rows as drafts. This section is only for importing questions; it does not generate questions from CSV examples. CSV imports do not bypass review or approval.
+- **Import:** Validate and import question rows from CSV as drafts. This section is only for importing questions; it does not generate questions from CSV examples. CSV imports do not bypass review or approval.
 - **Draft Questions:** List generated and imported questions awaiting review. A Teacher can edit the question, choices, answer key, explanation, year tags, difficulty, and add review notes. Draft changes and approval actions are audited.
 - **Approved Questions:** List questions that a Teacher approved for subsequent lesson, exercise, or test composition. Approval is per question and records the approving user and time. Approval does not itself assign a question to a student.
 

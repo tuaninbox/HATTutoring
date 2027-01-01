@@ -81,6 +81,7 @@ from app.schemas import (
     QuestionSetQuestionResponse,
     QuestionSetResponse,
     CurriculumObjectiveCreate,
+    CurriculumObjectiveImportResponse,
     CurriculumObjectiveResponse,
     QuestionBankPage,
     QuestionReviewUpdate,
@@ -3064,6 +3065,81 @@ def create_curriculum_objective(
     add_audit_event(db, "curriculum_objective_created", "curriculum_objective", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=row.id, details={"subject": row.subject, "year_level": row.year_level})
     db.commit()
     return CurriculumObjectiveResponse(id=row.id, subject=row.subject, year_level=row.year_level, topic=row.topic, subtopic=row.subtopic, objective=row.objective)
+
+
+@app.post("/api/v1/tenants/{tenant_id}/curriculum-objectives/import-csv", response_model=CurriculumObjectiveImportResponse)
+async def import_curriculum_objectives_csv(
+    tenant_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> CurriculumObjectiveImportResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=415, detail="Upload a CSV file")
+    raw = await file.read(2_000_001)
+    if len(raw) > 2_000_000:
+        raise HTTPException(status_code=413, detail="Curriculum CSV files must be 2 MB or smaller")
+    supported_subjects = {"math", "english", "science", "chemistry", "physics"}
+    try:
+        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+        if not reader.fieldnames or reader.fieldnames != ["subject", "year_level", "topic", "subtopic", "objective"]:
+            raise ValueError("CSV headers must be exactly: subject,year_level,topic,subtopic,objective")
+        parsed_rows: list[dict[str, object]] = []
+        seen: set[tuple[str, int, str, str, str]] = set()
+        duplicates_in_file = 0
+        for item in reader:
+            if item is None or all(not (value or "").strip() for value in item.values()):
+                continue
+            if any(item.get(header) is None or not item[header].strip() for header in required_headers):
+                raise ValueError("Each row must provide subject, year_level, topic, subtopic, and objective")
+            subject = item["subject"].strip().lower()
+            if subject not in supported_subjects:
+                raise ValueError("Subject must be math, english, science, chemistry, or physics")
+            try:
+                year_level = int(item["year_level"].strip())
+            except ValueError as exc:
+                raise ValueError("Year level must be a whole number from 1 to 12") from exc
+            values = {
+                "subject": subject,
+                "year_level": year_level,
+                "topic": item["topic"].strip(),
+                "subtopic": item["subtopic"].strip(),
+                "objective": item["objective"].strip(),
+            }
+            if not 1 <= year_level <= 12:
+                raise ValueError("Year level must be from 1 to 12")
+            if len(values["topic"]) > 120 or len(values["subtopic"]) > 120 or len(values["objective"]) > 500:
+                raise ValueError("Topic and subtopic are limited to 120 characters; objective to 500")
+            key = (subject, year_level, values["topic"], values["subtopic"], values["objective"])
+            if key in seen:
+                duplicates_in_file += 1
+                continue
+            seen.add(key)
+            parsed_rows.append(values)
+            if len(parsed_rows) + duplicates_in_file > 500:
+                raise ValueError("Curriculum CSV files are limited to 500 rows")
+        if not parsed_rows and not duplicates_in_file:
+            raise ValueError("The CSV has no curriculum rows")
+    except (UnicodeDecodeError, csv.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    existing_rows = db.scalars(select(CurriculumObjective).where(CurriculumObjective.tenant_id == tenant_uuid)).all()
+    existing = {(row.subject, row.year_level, row.topic, row.subtopic, row.objective) for row in existing_rows}
+    new_rows = [row for row in parsed_rows if (row["subject"], row["year_level"], row["topic"], row["subtopic"], row["objective"]) not in existing]
+    duplicates_skipped = duplicates_in_file + len(parsed_rows) - len(new_rows)
+    for values in new_rows:
+        db.add(CurriculumObjective(tenant_id=tenant_uuid, created_by_user_id=auth.user.id, **values))
+    add_audit_event(db, "curriculum_objectives_csv_imported", "curriculum_objective", actor_user_id=auth.user.id, tenant_id=tenant_uuid, details={"imported": len(new_rows), "duplicates_skipped": duplicates_skipped})
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A matching curriculum objective was added during this import. Please retry.") from exc
+    return CurriculumObjectiveImportResponse(imported=len(new_rows), duplicates_skipped=duplicates_skipped)
 
 
 @app.get("/api/v1/tenants/{tenant_id}/questions", response_model=QuestionBankPage)
