@@ -8,6 +8,8 @@ The server keeps its production `.env`, database volume, and TLS private key. Gi
 
 Use a supported Docker Engine installation with the Docker Compose v2 plugin. Check the server architecture:
 
+The API's Python logger writes to container stdout/stderr. View it with `docker compose logs -f api`. This Compose file does not set a service logging driver, so check the host's active driver with `docker info --format '{{.LoggingDriver}}'` and configure rotation/retention in the Docker daemon before production. These messages are operational diagnostics; application audit events are stored separately in PostgreSQL.
+
 ```sh
 uname -m
 docker version
