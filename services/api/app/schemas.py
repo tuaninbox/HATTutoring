@@ -359,6 +359,7 @@ class CurrentUserResponse(BaseModel):
     timezone: str = "UTC"
     platform_roles: list[str]
     memberships: list[MembershipSummary]
+    can_manage_organizations: bool = False
 
 
 class OverviewResponse(BaseModel):

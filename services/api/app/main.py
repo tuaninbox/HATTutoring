@@ -416,6 +416,9 @@ def auth_me(
         timezone=auth.user.timezone,
         platform_roles=sorted(platform_roles),
         memberships=memberships,
+        can_manage_organizations=user_has_platform_permission(
+            db, auth.user.id, "manage_tenant_all"
+        ),
     )
 
 

@@ -15,6 +15,7 @@ type CurrentUser = {
   timezone: string;
   platform_roles: string[];
   memberships: Membership[];
+  can_manage_organizations: boolean;
 };
 type Tenant = { id: string; name: string; slug: string; archive_retention_days?: number };
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
@@ -286,7 +287,7 @@ export default function Home() {
         const requestedSection = new URLSearchParams(window.location.search).get("section") as Section | null;
         if (requestedSection && ["overview", "accounts", "audit", "organizations", "administration", "settings"].includes(requestedSection)) {
           const requestedAudit = requestedSection === "audit" && !current?.platform_roles.includes("admin") && !current?.memberships.some((membership) => membership.roles.includes("operator"));
-          const requestedAdminOnly = ["administration", "organizations"].includes(requestedSection) && !current?.platform_roles.includes("admin");
+          const requestedAdminOnly = ["administration", "organizations"].includes(requestedSection) && !current?.can_manage_organizations;
           setSection(requestedAdminOnly || requestedAudit ? "overview" : requestedSection);
         }
         setUser(current);
@@ -1078,8 +1079,8 @@ export default function Home() {
             <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
             <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>
             {(isAdmin || hasOperatorRole) && <button type="button" className={section === "audit" ? "active" : ""} aria-current={section === "audit" ? "page" : undefined} onClick={() => setSection("audit")}>Audit</button>}
-            {isAdmin && <button type="button" className={section === "organizations" ? "active" : ""} aria-current={section === "organizations" ? "page" : undefined} onClick={() => setSection("organizations")}>Organizations</button>}
-            {isAdmin && <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>}
+            {user?.can_manage_organizations && <button type="button" className={section === "organizations" ? "active" : ""} aria-current={section === "organizations" ? "page" : undefined} onClick={() => setSection("organizations")}>Organizations</button>}
+            {user?.can_manage_organizations && <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>}
           </nav>
         )}
         {user && (
@@ -1382,7 +1383,7 @@ export default function Home() {
             </section>
           )}
 
-          {isAdmin && section === "administration" && (
+          {user?.can_manage_organizations && section === "administration" && (
               <section className="panel">
                 <div className="section-heading"><div><h2>Backup and restore</h2><p className="muted">Full database protection for this deployment.</p></div><button type="button" className="button button-quiet button-small" onClick={() => setBackupRefresh((value) => value + 1)}>Refresh</button></div>
                 <p className="scope-note">Only platform Administrators can access these deployment-wide operations. Jobs are executed by the separately installed host runner; queued jobs wait until that runner is active.</p>
@@ -1408,7 +1409,7 @@ export default function Home() {
               </section>
           )}
 
-          {isAdmin && section === "organizations" && (
+          {user?.can_manage_organizations && section === "organizations" && (
               <section className="panel">
                 <div className="section-heading"><div><h2>Organizations</h2></div>{!addTenantOpen && <button className="button" type="button" aria-expanded={false} aria-controls="new-organization-form" onClick={() => setAddTenantOpen(true)}>Add organization</button>}</div>
                 <p className="muted form-intro">Manage all organizations in this deployment.</p>

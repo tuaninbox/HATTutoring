@@ -6,7 +6,7 @@ import { ConfirmDialog } from "../../../ConfirmDialog";
 import { FeedbackToast } from "../../../FeedbackToast";
 
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
-type CurrentUser = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; platform_roles: string[]; memberships: Membership[] };
+type CurrentUser = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; platform_roles: string[]; memberships: Membership[]; can_manage_organizations: boolean };
 type Tenant = { id: string; name: string; slug: string };
 type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; copy_content_allowed: boolean; exercise_pdf_export_allowed: boolean; is_active: boolean; linked_accounts: string[] };
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
@@ -287,7 +287,8 @@ export default function EditAccountPage() {
         {canManageAccounts && <nav className="section-nav" aria-label="Account sections">
           <a href="/?section=overview">Overview</a>
           <a className="active" aria-current="page" href="/?section=accounts">Accounts</a>
-          <a href="/?section=administration">Organizations</a>
+          {user?.can_manage_organizations && <a href="/?section=organizations">Organizations</a>}
+          {user?.can_manage_organizations && <a href="/?section=administration">Administration</a>}
         </nav>}
         {user && <div className="user-menu-wrap" ref={userMenuRef}>
           <button type="button" className="user-menu-trigger" aria-haspopup="menu" aria-expanded={userMenuOpen} onClick={() => setUserMenuOpen((open) => !open)}>
@@ -321,7 +322,6 @@ export default function EditAccountPage() {
             {!canEditCredentials && <p className="scope-note">Email and password changes are restricted to the account holder in Settings.</p>}
             <div className="account-edit-columns">
               <div className="account-edit-left">
-                {canManageContentPermissions && <section className="linked-account-section"><h3>Learning content permissions</h3><p className="muted">These controls are managed by staff and are not shown in Parent or Student Settings.</p><label className="check-label"><input type="checkbox" checked={copyContentAllowed} onChange={(event) => setCopyContentAllowed(event.target.checked)} /><span>Allow copying learning content</span></label><label className="check-label"><input type="checkbox" checked={exercisePdfExportAllowed} onChange={(event) => setExercisePdfExportAllowed(event.target.checked)} /><span>Allow exporting exercises to PDF</span></label></section>}
                 {canEditNameField ? <label>Username<input required minLength={3} maxLength={80} value={username} onChange={(event) => setUsername(event.target.value)} /></label> : <div className="account-readonly-field"><span>Username</span><strong>{account.username}</strong></div>}
                 {canEditNameField ? <>
                   <label>First name<input required maxLength={80} value={firstName} onChange={(event) => setFirstName(event.target.value)} /></label>
@@ -346,6 +346,7 @@ export default function EditAccountPage() {
                   <label>New password <span className="optional">leave blank to keep current</span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
                   <label>Confirm new password<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required={newPassword.length > 0} value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} /></label>
                 </div>}
+                {canManageContentPermissions && <section className="linked-account-section"><h3>Learning content permissions</h3><p className="muted">These controls are managed by staff and are not shown in Parent or Student Settings.</p><label className="check-label"><input type="checkbox" checked={copyContentAllowed} onChange={(event) => setCopyContentAllowed(event.target.checked)} /><span>Allow copying learning content</span></label><label className="check-label"><input type="checkbox" checked={exercisePdfExportAllowed} onChange={(event) => setExercisePdfExportAllowed(event.target.checked)} /><span>Allow exporting exercises to PDF</span></label></section>}
               </div>
             </div>
             {!isAdmin && !isOperator && tenantAccount && <p className="scope-note">Teachers can manage Parent and Student accounts and linked accounts across their organization.</p>}
