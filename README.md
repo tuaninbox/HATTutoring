@@ -73,9 +73,11 @@ proxy forwarding, provide verified-email delivery and recovery, designate tenant
 approvers, and complete the privacy/consent review. IP-based login throttling is disabled
 unless both `TRUSTED_PROXY_CONFIGURED` and `TRUST_PROXY_CLIENT_IP` are enabled; only enable them when
 the edge proxy replaces client-supplied `X-Forwarded-For` with a single validated address.
-Audit IP values follow the same trusted chain; with either setting off, new events leave the IP blank
+Audit IP values follow the same trusted chain; with either proxy flag or the shared token unset, new events leave the IP blank
 instead of mislabeling the proxy address as the client. When Nginx is behind another proxy, configure
-Nginx real-IP handling for only that upstream's known source CIDRs.
+Nginx real-IP handling for only that upstream's known source CIDRs. Set `TRUSTED_PROXY_TOKEN` to a
+random secret shared by Nginx and the web service; the BFF trusts forwarded IPs only when that token
+arrives from Nginx. Direct access to port 3000 remains available but cannot spoof the trusted IP header.
 With that trusted proxy enabled, the default IP threshold is 30 failures in 15 minutes;
 per-account throttling is 10 failures in 15 minutes with a 15-minute temporary block.
 These limits are configurable through the matching variables in `.env`.
@@ -104,11 +106,13 @@ certificate and private key are read from the host's `/etc/letsencrypt` director
    PUBLIC_ORIGIN=https://tutor.tuan.au
    COOKIE_SECURE=true
    TRUSTED_PROXY_CONFIGURED=true
+   TRUSTED_PROXY_TOKEN=replace-with-a-random-secret
    TRUST_PROXY_CLIENT_IP=true
    ```
 
-   Nginx replaces `X-Forwarded-For` with the connected client address before forwarding
-   traffic. These settings let the web proxy and API use that validated address.
+   Generate the token with `openssl rand -hex 32`. Nginx replaces `X-Forwarded-For` with the
+   connected client address before forwarding traffic. These settings let the web proxy and API
+   use that validated address.
 4. Start the app with the HTTPS profile:
 
    ```sh

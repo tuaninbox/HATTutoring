@@ -40,7 +40,14 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
     if (value) requestHeaders.set(name, value);
   }
   const forwardedIp = request.headers.get("x-forwarded-for")?.trim();
-  if (process.env.TRUSTED_PROXY_CONFIGURED === "true" && forwardedIp && isIP(forwardedIp)) {
+  const configuredProxyToken = process.env.TRUSTED_PROXY_TOKEN;
+  const trustedProxyRequest = Boolean(
+    process.env.TRUSTED_PROXY_CONFIGURED === "true" &&
+    configuredProxyToken &&
+    configuredProxyToken !== "disabled" &&
+    request.headers.get("x-trusted-proxy-token") === configuredProxyToken
+  );
+  if (trustedProxyRequest && forwardedIp && isIP(forwardedIp)) {
     requestHeaders.set("x-forwarded-for", forwardedIp);
   }
   const cookie = allowedCookieHeader(request.headers.get("cookie"));
