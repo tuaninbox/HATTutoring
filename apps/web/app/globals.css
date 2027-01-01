@@ -47,7 +47,7 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .button-wide { width: 100%; margin-top: 7px; }
 .welcome { padding: 50px 0 28px; }
 .welcome h1 { font-size: clamp(35px, 5vw, 50px); margin-bottom: 8px; }
-.welcome h1.edit-account-title { font-size: clamp(28px, calc(5vw - 7px), 43px); }
+.welcome h1.edit-account-title { font-size: clamp(35px, 5vw, 50px); }
 .welcome .muted { margin: 0; }
 .panel + .panel { margin-top: 20px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -100,6 +100,7 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .overview-card span { color: var(--muted); font-size: 15px; }
 .overview-org-total { margin: 18px 0; color: var(--muted); }
 .overview-org-total strong { color: var(--ink); font-size: 24px; }
+.overview-org-names { margin-left: 5px; color: var(--ink); }
 .role-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; }
 .role-summary-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: #fbfdfb; }
 .role-summary-card h3 { margin: 0 0 11px; color: var(--ink); font-size: 14px; }
@@ -141,6 +142,8 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .account-create-header { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 16px; }
 .account-create-header h2 { margin: 0; }
 .account-create-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.retention-cell { display: flex !important; align-items: center; gap: 8px !important; margin: 0 !important; white-space: nowrap; }
+.retention-cell input { width: 110px; }
 .account-create-columns { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; align-items: start; }
 .account-create-left, .account-create-right { min-width: 0; }
 .account-filters { display: grid; grid-template-columns: minmax(220px, 1.5fr) repeat(2, minmax(170px, 1fr)); gap: 14px; margin-top: 16px; }
@@ -152,7 +155,9 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .account-archive-row { margin-top: 4px; }
 .optional { color: var(--muted); font-size: 14px; font-weight: 400; margin-left: 3px; }
 .form-actions { grid-column: 1 / -1; padding-top: 3px; }
-.feedback { position: fixed; bottom: 18px; right: 20px; max-width: min(440px, calc(100vw - 40px)); border: 1px solid var(--line); border-radius: 10px; padding: 13px 17px; background: white; box-shadow: 0 8px 30px rgba(24, 43, 39, .1); font-size: 19px; }
+.feedback { position: fixed; z-index: 30; top: 12px; left: 50%; display: flex; align-items: center; gap: 16px; width: max-content; max-width: min(560px, calc(100vw - 32px)); margin: 0; transform: translateX(-50%); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 12px 17px; background: white; box-shadow: 0 12px 35px rgba(24, 43, 39, .17); font-size: 16px; }
+.feedback-dismiss { flex: 0 0 auto; display: grid; width: 26px; height: 26px; place-items: center; border: 0; border-radius: 7px; color: var(--muted); background: transparent; font-size: 21px; line-height: 1; cursor: pointer; }
+.feedback-dismiss:hover { color: var(--ink); background: #f0f4f1; }
 .feedback-error { border-color: #efc2bd; color: #9f2f24; }
 .feedback-success { color: var(--green-dark); }
 .dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px; background: rgba(13, 27, 22, .48); backdrop-filter: blur(4px); }

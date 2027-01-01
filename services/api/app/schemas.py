@@ -142,11 +142,13 @@ class TenantSummary(BaseModel):
     id: UUID
     name: str
     slug: str
+    archive_retention_days: int | None = None
 
 
 class UpdateTenantRequest(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     slug: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    archive_retention_days: int = Field(ge=1, le=3650)
 
     @field_validator("name")
     @classmethod

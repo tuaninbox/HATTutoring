@@ -712,7 +712,7 @@ def update_admin_account(
     return next(item for item in list_admin_accounts(auth, db) if item.user_id == target.id)
 
 
-@app.get("/api/v1/tenants", response_model=list[TenantSummary])
+@app.get("/api/v1/tenants", response_model=list[TenantSummary], response_model_exclude_none=True)
 def list_tenants(
     auth: AuthContext = Depends(require_auth),
     db: Session = Depends(get_db),
@@ -729,7 +729,16 @@ def list_tenants(
                 Tenant.is_active.is_(True),
             )
         ).all()
-    return [TenantSummary.model_validate(tenant) for tenant in tenants]
+    can_view_retention = user_has_platform_permission(db, auth.user.id, "manage_tenant_all")
+    return [
+        TenantSummary(
+            id=tenant.id,
+            name=tenant.name,
+            slug=tenant.slug,
+            archive_retention_days=tenant.archive_retention_days if can_view_retention else None,
+        )
+        for tenant in tenants
+    ]
 
 
 @app.post("/api/v1/tenants", response_model=TenantSummary, status_code=201)
@@ -741,7 +750,7 @@ def create_tenant(
 ) -> TenantSummary:
     require_csrf(request, db, auth)
     require_permission(db, auth.user.id, "manage_tenant_all")
-    tenant = Tenant(name=payload.name.strip(), slug=payload.slug)
+    tenant = Tenant(name=payload.name.strip(), slug=payload.slug, archive_retention_days=settings.archive_retention_days)
     db.add(tenant)
     try:
         db.flush()
@@ -776,6 +785,7 @@ def update_tenant(
         raise HTTPException(status_code=404, detail="Tenant not found")
     tenant.name = payload.name.strip()
     tenant.slug = payload.slug
+    tenant.archive_retention_days = payload.archive_retention_days
     try:
         db.flush()
     except IntegrityError as exc:
@@ -1855,7 +1865,13 @@ def archive_user(db: Session, user: User, actor_user_id: UUID | None) -> Account
     if user.archived_at is not None:
         raise HTTPException(status_code=409, detail="Account is already archived")
     now = utcnow()
-    purge_after = now + timedelta(days=settings.archive_retention_days)
+    tenant_retention_days = db.scalar(
+        select(func.max(Tenant.archive_retention_days))
+        .join(TenantMembership, TenantMembership.tenant_id == Tenant.id)
+        .where(TenantMembership.user_id == user.id, TenantMembership.status == "active")
+    )
+    retention_days = tenant_retention_days or settings.archive_retention_days
+    purge_after = now + timedelta(days=retention_days)
     user.is_active = False
     user.archived_at = now
     user.purge_after = purge_after

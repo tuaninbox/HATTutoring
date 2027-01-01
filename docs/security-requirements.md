@@ -259,7 +259,7 @@ Requirements:
 - Encrypt sensitive data at rest.
 - Encrypt data in transit using HTTPS/TLS.
 - On account closure or deletion, revoke sessions and immediately make the account and associated tenant data unavailable for normal use.
-- Archive accounts, answers, saved prompts/question text, and learning history for `ARCHIVE_RETENTION_DAYS` (default: 30 days), configurable per deployment.
+- Archive accounts, answers, saved prompts/question text, and learning history for the organization's configured retention period. Admins may change organization retention; operators and teachers cannot view or update it. For users with multiple active organization memberships, use the longest applicable retention and preserve the calculated purge date on the archive record. `ARCHIVE_RETENTION_DAYS` (default: 30 days) seeds new organizations.
 - Archived records must not be used for AI processing, dashboards, or ordinary account access. At expiry, permanently delete or irreversibly anonymize them under the approved retention policy.
 - Audit archive, restore, and purge actions. Apply the archive/purge policy to tenant-owned records and document how archived data expires from backups.
 

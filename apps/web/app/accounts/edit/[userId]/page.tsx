@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { ConfirmDialog } from "../../../ConfirmDialog";
+import { FeedbackToast } from "../../../FeedbackToast";
 
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; platform_roles: string[]; memberships: Membership[] };
@@ -254,8 +255,8 @@ export default function EditAccountPage() {
           <section className="welcome">
             <div><h1 className="edit-account-title">Edit account</h1><p className="muted">Update the details and access you are authorized to manage.</p></div>
           </section>
-          {error && <p className="form-error" role="alert">{error}</p>}
-          {notice && <p className="feedback feedback-success" role="status">{notice}</p>}
+          {error && <FeedbackToast key={`error:${error}`} message={error} kind="error" onDismiss={() => setError("")} />}
+          {notice && !error && <FeedbackToast key={`success:${notice}`} message={notice} onDismiss={() => setNotice("")} />}
           <form className="panel form-grid admin-form" onSubmit={saveAccount}>
             <div className="section-heading"><div><h2>{account.username}</h2></div></div>
             <dl className="account-detail-list">
@@ -274,6 +275,17 @@ export default function EditAccountPage() {
                   <label>First name<input required maxLength={80} value={firstName} onChange={(event) => setFirstName(event.target.value)} /></label>
                   <label>Last name<input required maxLength={80} value={lastName} onChange={(event) => setLastName(event.target.value)} /></label>
                 </> : <><div className="account-readonly-field"><span>First name</span><strong>{account.first_name}</strong></div><div className="account-readonly-field"><span>Last name</span><strong>{account.last_name}</strong></div></>}
+                {isParentAccount && <section className="linked-account-section">
+                  <h3 className="linked-students-heading">Linked students</h3>
+                  {canLinkStudent
+                    ? linkedStudentAccounts.length ? <ul className="admin-list">{linkedStudentAccounts.map((linked) => <li key={linked.link_id}><div><strong>{linked.username}</strong></div><button type="button" className="button button-quiet button-small" disabled={busy} onClick={() => void unlinkStudent(linked)}>Unlink</button></li>)}</ul> : <p className="muted">No linked students.</p>
+                    : linkedStudents.length ? <p>{linkedStudents.join(", ")}</p> : <p className="muted">No linked students.</p>}
+                  {canLinkStudent && studentCandidates.length > 0 && <div className="form-grid">
+                    <label>Student account<select required value={studentUserId} onChange={(event) => setStudentUserId(event.target.value)}><option value="">Choose student account</option>{studentCandidates.map((candidate) => <option key={candidate.user_id} value={candidate.user_id}>{candidate.username}{candidate.role_codes.includes("student") ? " · Student" : " · not yet a Student"}</option>)}</select></label>
+                    <label>Consent version<input required maxLength={64} value={consentVersion} onChange={(event) => setConsentVersion(event.target.value)} /></label>
+                    <label className="check-label guardian-attestation"><input type="checkbox" checked={guardianAttested} onChange={(event) => setGuardianAttested(event.target.checked)} /><span>I verified the guardian contact, recorded acceptance and relationship confirmation, and recorded consent for this version.</span></label>
+                  </div>}
+                </section>}
               </div>
               <div className="account-edit-right">
                 {canEditCredentials ? <label>Email<input type="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} /></label> : <div className="account-readonly-field"><span>Email</span><strong>{account.email ?? "Not set"}</strong></div>}
@@ -283,19 +295,8 @@ export default function EditAccountPage() {
                 </div>}
               </div>
             </div>
-            {isParentAccount && <section className="linked-account-section">
-              <h3 className="linked-students-heading">Linked students</h3>
-              {canLinkStudent
-                ? linkedStudentAccounts.length ? <ul className="admin-list">{linkedStudentAccounts.map((linked) => <li key={linked.link_id}><div><strong>{linked.username}</strong></div><button type="button" className="button button-quiet button-small" disabled={busy} onClick={() => void unlinkStudent(linked)}>Unlink</button></li>)}</ul> : <p className="muted">No linked students.</p>
-                : linkedStudents.length ? <p>{linkedStudents.join(", ")}</p> : <p className="muted">No linked students.</p>}
-              {canLinkStudent && studentCandidates.length > 0 && <div className="form-grid">
-                <label>Student account<select required value={studentUserId} onChange={(event) => setStudentUserId(event.target.value)}><option value="">Choose student account</option>{studentCandidates.map((candidate) => <option key={candidate.user_id} value={candidate.user_id}>{candidate.username}{candidate.role_codes.includes("student") ? " · Student" : " · not yet a Student"}</option>)}</select></label>
-                <label>Consent version<input required maxLength={64} value={consentVersion} onChange={(event) => setConsentVersion(event.target.value)} /></label>
-                <label className="check-label guardian-attestation"><input type="checkbox" checked={guardianAttested} onChange={(event) => setGuardianAttested(event.target.checked)} /><span>I verified the guardian contact, recorded acceptance and relationship confirmation, and recorded consent for this version.</span></label>
-              </div>}
-            </section>}
             {!isAdmin && !isOperator && tenantAccount && <p className="scope-note">Teachers can manage Parent and Student accounts only. Guardian linking is available to authorized administrators and operators.</p>}
-            <div className="form-actions"><button className="button" type="submit" disabled={busy || !account.is_active || (isTenantAccount ? !canEditUsername && !canLinkStudent : !isAdmin) || (canLinkStudent && studentUserId !== "" && !guardianAttested)}>{busy ? "Saving…" : "Save account"}</button></div>
+            <div className="form-actions account-create-actions"><button className="button" type="submit" disabled={busy || !account.is_active || (isTenantAccount ? !canEditUsername && !canLinkStudent : !isAdmin) || (canLinkStudent && studentUserId !== "" && !guardianAttested)}>{busy ? "Saving…" : "Save account"}</button><a className="button button-quiet" href="/?section=accounts">Close</a></div>
           </form>
         </>
       ) : null}

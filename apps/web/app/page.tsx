@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { FeedbackToast } from "./FeedbackToast";
 
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = {
@@ -14,7 +15,7 @@ type CurrentUser = {
   platform_roles: string[];
   memberships: Membership[];
 };
-type Tenant = { id: string; name: string; slug: string };
+type Tenant = { id: string; name: string; slug: string; archive_retention_days?: number };
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
 type Section = "overview" | "accounts" | "administration" | "settings";
@@ -139,6 +140,7 @@ export default function Home() {
   const [editTenantId, setEditTenantId] = useState("");
   const [editTenantName, setEditTenantName] = useState("");
   const [editTenantSlug, setEditTenantSlug] = useState("");
+  const [editTenantRetentionDays, setEditTenantRetentionDays] = useState("30");
   const [emailDraft, setEmailDraft] = useState("");
   const [profileFirstName, setProfileFirstName] = useState("");
   const [profileLastName, setProfileLastName] = useState("");
@@ -592,7 +594,7 @@ export default function Home() {
       const response = await fetch(`/api/v1/tenants/${editTenantId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ name: editTenantName, slug: editTenantSlug })
+        body: JSON.stringify({ name: editTenantName, slug: editTenantSlug, archive_retention_days: Number(editTenantRetentionDays) })
       });
       if (!response.ok) throw new Error(await readError(response));
       const updated = await response.json() as Tenant;
@@ -745,7 +747,7 @@ export default function Home() {
             <h2>Account and organization totals</h2>
             {!overview ? <p className="muted">Loading totals…</p> : (
               <>
-                <p className="overview-org-total"><strong>{overview.organization_total}</strong> organizations in your scope</p>
+                <p className="overview-org-total"><strong>{overview.organization_total}</strong> organizations in your scope{tenants.length > 0 && <span className="overview-org-names">: {tenants.map((tenant) => tenant.name).join(", ")}</span>}</p>
                 <div className="role-summary-grid">
                   {["admin", "operator", "teacher", "parent", "student"].map((role) => (
                     <article className="role-summary-card" key={role}>
@@ -757,12 +759,11 @@ export default function Home() {
                 </div>
               </>
             )}
-            {user.memberships.length > 0 && <ul className="membership-list overview-memberships">{user.memberships.map((membership) => <li key={membership.tenant_id}><span className="membership-name">{membership.tenant_name}</span><span className="chips">{membership.roles.map((role) => <span className="chip" key={role}>{role}</span>)}</span></li>)}</ul>}
           </section>
 
           <section className="panel account-settings" hidden={section !== "settings"}>
             <div className="section-heading"><div><h2>Your account</h2></div></div>
-            <dl className="account-detail-list"><div><dt>Account ID</dt><dd>{user.user_id}</dd></div><div><dt>Username</dt><dd>{user.username}</dd></div><div><dt>Timezone</dt><dd>{user.timezone}</dd></div></dl>
+            <dl className="account-detail-list"><div><dt>Username</dt><dd>{user.username}</dd></div><div><dt>Role</dt><dd>{[...user.platform_roles, ...user.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role"}</dd></div><div><dt>Timezone</dt><dd>{user.timezone}</dd></div></dl>
             <form className="form-grid admin-form" onSubmit={handleUpdateProfile}>
               <label>First name<input required maxLength={80} value={profileFirstName} onChange={(event) => setProfileFirstName(event.target.value)} /></label>
               <label>Last name<input required maxLength={80} value={profileLastName} onChange={(event) => setProfileLastName(event.target.value)} /></label>
@@ -946,12 +947,13 @@ export default function Home() {
                 <p className="muted form-intro">Manage all organizations in this deployment.</p>
                 <div className="table-scroll">
                   <table className="data-table">
-                    <thead><tr><th>Name</th><th>Slug</th><th>Action</th></tr></thead>
+                    <thead><tr><th>Name</th><th>Slug</th><th>Archive retention</th><th>Action</th></tr></thead>
                     <tbody>{tenants.map((tenant) => (
                       <tr key={tenant.id}>
                         <td>{editTenantId === tenant.id ? <input aria-label="Organization name" required maxLength={160} value={editTenantName} onChange={(event) => setEditTenantName(event.target.value)} /> : tenant.name}</td>
                         <td>{editTenantId === tenant.id ? <input aria-label="Organization slug" required minLength={2} maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={editTenantSlug} onChange={(event) => setEditTenantSlug(event.target.value)} /> : tenant.slug}</td>
-                        <td>{editTenantId === tenant.id ? <form className="account-row-actions" onSubmit={handleUpdateTenant}><button type="submit" className="button button-small" disabled={busy}>{busy ? "Saving…" : "Save"}</button><button type="button" className="button button-quiet button-small" onClick={() => setEditTenantId("")}>Cancel</button></form> : <button type="button" className="button button-quiet button-small" onClick={() => { setEditTenantId(tenant.id); setEditTenantName(tenant.name); setEditTenantSlug(tenant.slug); }}>Edit</button>}</td>
+                        <td>{editTenantId === tenant.id ? <label className="retention-cell"><input aria-label="Account archive retention in days" type="number" required min={1} max={3650} value={editTenantRetentionDays} onChange={(event) => setEditTenantRetentionDays(event.target.value)} /> days</label> : `${tenant.archive_retention_days ?? 30} days`}</td>
+                        <td>{editTenantId === tenant.id ? <form className="account-row-actions" onSubmit={handleUpdateTenant}><button type="submit" className="button button-small" disabled={busy}>{busy ? "Saving…" : "Save"}</button><button type="button" className="button button-quiet button-small" onClick={() => setEditTenantId("")}>Cancel</button></form> : <button type="button" className="button button-quiet button-small" onClick={() => { setEditTenantId(tenant.id); setEditTenantName(tenant.name); setEditTenantSlug(tenant.slug); setEditTenantRetentionDays(String(tenant.archive_retention_days ?? 30)); }}>Edit</button>}</td>
                       </tr>
                     ))}</tbody>
                   </table>
@@ -997,8 +999,8 @@ export default function Home() {
         </section>
       )}
 
-      {error && <p className="feedback feedback-error" role="alert">{error}</p>}
-      {notice && !error && <p className="feedback feedback-success" role="status">{notice}</p>}
+      {error && <FeedbackToast key={`error:${error}`} message={error} kind="error" onDismiss={() => setError("")} />}
+      {notice && !error && <FeedbackToast key={`success:${notice}`} message={notice} onDismiss={() => setNotice("")} />}
       <footer>AI Tutor <span>•</span> Personalized guidance. Confident learning.</footer>
       <ConfirmDialog open={Boolean(confirmRequest)} title={confirmRequest?.title ?? "Confirm action"} message={confirmRequest?.message ?? ""} confirmLabel={confirmRequest?.confirmLabel} danger={confirmRequest?.danger} busy={busy} onCancel={() => setConfirmRequest(null)} onConfirm={() => confirmRequest?.onConfirm()} />
     </main>
