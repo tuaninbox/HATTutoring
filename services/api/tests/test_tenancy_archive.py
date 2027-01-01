@@ -11,7 +11,6 @@ from app.models import (
     AccountArchive,
     AuthSession,
     ParentStudentLink,
-    TeacherStudentAssignment,
     TenantMembership,
     User,
     utcnow,
@@ -22,35 +21,6 @@ from tests.helpers import (
     create_user,
     login_client,
 )
-
-
-def test_tenant_assignment_constraint_rejects_cross_tenant_reference(
-    db_factory: sessionmaker[Session],
-) -> None:
-    with db_factory() as db:
-        tenant_a = create_tenant(db, "tenant-a")
-        tenant_b = create_tenant(db, "tenant-b")
-        teacher = create_user(
-            db, "teacher.a", tenant=tenant_a, tenant_role="teacher"
-        )
-        student = create_user(db, "student.b", tenant=tenant_b, tenant_role="student")
-        membership_a = db.scalar(
-            select(TenantMembership).where(
-                TenantMembership.tenant_id == tenant_a.id,
-                TenantMembership.user_id == teacher.id,
-            )
-        )
-        student_profile_b = create_student_profile(db, tenant_b, student)
-        db.add(
-            TeacherStudentAssignment(
-                tenant_id=tenant_a.id,
-                teacher_membership_id=membership_a.id,
-                student_id=student_profile_b.id,
-            )
-        )
-        with pytest.raises(IntegrityError):
-            db.commit()
-        db.rollback()
 
 
 def test_parent_link_must_have_verification_and_consent_when_active(

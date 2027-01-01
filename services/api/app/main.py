@@ -26,7 +26,6 @@ from app.models import (
     Role,
     RolePermission,
     StudentProfile,
-    TeacherStudentAssignment,
     Tenant,
     TenantMembership,
     TenantRoleGrant,
@@ -392,34 +391,7 @@ def get_overview(
             if "operator" in actor_roles:
                 role_user_ids.update(tenant_role_user_ids(db, tenant_id, role_code))
             elif "teacher" in actor_roles and role_code in {"parent", "student"}:
-                assigned_student_ids = set(db.scalars(
-                    select(StudentProfile.user_id)
-                    .join(TeacherStudentAssignment, TeacherStudentAssignment.student_id == StudentProfile.id)
-                    .join(TenantMembership, TenantMembership.id == TeacherStudentAssignment.teacher_membership_id)
-                    .where(
-                        TeacherStudentAssignment.tenant_id == tenant_id,
-                        TeacherStudentAssignment.is_active.is_(True),
-                        TenantMembership.user_id == auth.user.id,
-                        TenantMembership.status == "active",
-                    )
-                ))
-                if role_code == "student":
-                    scoped_ids = assigned_student_ids
-                elif assigned_student_ids:
-                    scoped_ids = set(db.scalars(
-                        select(TenantMembership.user_id)
-                        .join(ParentStudentLink, ParentStudentLink.parent_membership_id == TenantMembership.id)
-                        .join(StudentProfile, StudentProfile.id == ParentStudentLink.student_id)
-                        .where(
-                            ParentStudentLink.tenant_id == tenant_id,
-                            ParentStudentLink.status == "active",
-                            StudentProfile.user_id.in_(assigned_student_ids),
-                            TenantMembership.status == "active",
-                        )
-                    ))
-                else:
-                    scoped_ids = set()
-                role_user_ids.update(tenant_role_user_ids(db, tenant_id, role_code) & scoped_ids)
+                role_user_ids.update(tenant_role_user_ids(db, tenant_id, role_code))
             elif role_code in actor_roles and role_code in {"parent", "student"}:
                 role_user_ids.add(auth.user.id)
         active_counts[role_code] = count_users_by_status(db, role_user_ids, archived=False)
@@ -945,28 +917,7 @@ def list_tenant_accounts(
         .order_by(User.username_normalized)
     ).all()
     accounts: list[TenantAccountSummary] = []
-    assigned_student_profile_ids: set[UUID] = set()
-    if is_teacher and not (is_admin or is_operator):
-        teacher_membership_id = db.scalar(select(TenantMembership.id).where(
-            TenantMembership.tenant_id == tenant_uuid,
-            TenantMembership.user_id == auth.user.id,
-            TenantMembership.status == "active",
-        ))
-        if teacher_membership_id is not None:
-            assigned_student_profile_ids = set(db.scalars(select(TeacherStudentAssignment.student_id).where(
-                TeacherStudentAssignment.tenant_id == tenant_uuid,
-                TeacherStudentAssignment.teacher_membership_id == teacher_membership_id,
-                TeacherStudentAssignment.is_active.is_(True),
-            )).all())
-    visible_student_user_ids = None
-    if is_teacher and not (is_admin or is_operator):
-        visible_student_user_ids = set(db.scalars(select(StudentProfile.user_id).where(
-            StudentProfile.tenant_id == tenant_uuid,
-            StudentProfile.id.in_(assigned_student_profile_ids),
-        )).all())
-    linked_by_user = linked_account_labels(
-        db, tenant_id=tenant_uuid, student_user_ids=visible_student_user_ids
-    )
+    linked_by_user = linked_account_labels(db, tenant_id=tenant_uuid)
     for membership, target in rows:
         role_codes = get_tenant_role_codes(db, target.id, tenant_uuid)
         if is_teacher and not (is_admin or is_operator) and (
@@ -975,13 +926,6 @@ def list_tenant_accounts(
             or role_codes.intersection({"operator", "teacher"})
         ):
             continue
-        if is_teacher and not (is_admin or is_operator) and "student" in role_codes:
-            student_profile_id = db.scalar(select(StudentProfile.id).where(
-                StudentProfile.tenant_id == tenant_uuid,
-                StudentProfile.user_id == target.id,
-            ))
-            if student_profile_id not in assigned_student_profile_ids:
-                continue
         accounts.append(
             TenantAccountSummary(
                 user_id=target.id,
@@ -1043,33 +987,13 @@ def tenant_account_table(
             .order_by(User.username_normalized)
         ).all()
         archived_accounts: list[TenantAccountSummary] = []
-        visible_student_user_ids = None
-        if is_teacher and not (is_admin or is_operator):
-            teacher_membership_id = db.scalar(select(TenantMembership.id).where(
-                TenantMembership.tenant_id == tenant_uuid,
-                TenantMembership.user_id == auth.user.id,
-                TenantMembership.status == "active",
-            ))
-            assigned_profiles = select(TeacherStudentAssignment.student_id).where(
-                TeacherStudentAssignment.tenant_id == tenant_uuid,
-                TeacherStudentAssignment.teacher_membership_id == teacher_membership_id,
-                TeacherStudentAssignment.is_active.is_(True),
-            )
-            visible_student_user_ids = set(db.scalars(select(StudentProfile.user_id).where(
-                StudentProfile.tenant_id == tenant_uuid,
-                StudentProfile.id.in_(assigned_profiles),
-            )).all())
-        linked_by_user = linked_account_labels(
-            db, tenant_id=tenant_uuid, student_user_ids=visible_student_user_ids
-        )
+        linked_by_user = linked_account_labels(db, tenant_id=tenant_uuid)
         for membership, target in archived_rows:
             target_roles = get_tenant_role_codes(db, target.id, tenant_uuid)
             if is_teacher and not (is_admin or is_operator) and (
                 not target_roles.intersection({"parent", "student"})
                 or target_roles.intersection({"operator", "teacher"})
             ):
-                continue
-            if is_teacher and not (is_admin or is_operator) and "student" in target_roles and target.id not in (visible_student_user_ids or set()):
                 continue
             archived_accounts.append(
                 TenantAccountSummary(
@@ -1276,35 +1200,6 @@ def update_tenant_account(
     if payload.model_fields_set.intersection(permission_fields):
         if not target_roles.intersection({"parent", "student"}):
             raise HTTPException(status_code=422, detail="Content permissions apply only to Parent and Student accounts")
-        if is_teacher and not (is_admin or is_operator):
-            teacher_membership_id = db.scalar(select(TenantMembership.id).where(
-                TenantMembership.tenant_id == tenant_uuid,
-                TenantMembership.user_id == auth.user.id,
-                TenantMembership.status == "active",
-            ))
-            assigned_student_ids = select(TeacherStudentAssignment.student_id).where(
-                TeacherStudentAssignment.tenant_id == tenant_uuid,
-                TeacherStudentAssignment.teacher_membership_id == teacher_membership_id,
-                TeacherStudentAssignment.is_active.is_(True),
-            )
-            if "student" in target_roles:
-                student_profile = db.scalar(select(StudentProfile.id).where(
-                    StudentProfile.tenant_id == tenant_uuid,
-                    StudentProfile.user_id == target.id,
-                ))
-                in_teacher_scope = student_profile is not None and student_profile in db.scalars(assigned_student_ids).all()
-            else:
-                in_teacher_scope = db.scalar(select(ParentStudentLink.id)
-                    .join(StudentProfile, StudentProfile.id == ParentStudentLink.student_id)
-                    .where(
-                        ParentStudentLink.tenant_id == tenant_uuid,
-                        ParentStudentLink.parent_membership_id == membership.id,
-                        ParentStudentLink.status == "active",
-                        StudentProfile.id.in_(assigned_student_ids),
-                    )) is not None
-            if not in_teacher_scope:
-                deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "teacher_content_permission_scope_denied")
-
     if ("email" in payload.model_fields_set or payload.new_password is not None) and not (is_admin or is_operator):
         deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "account_credential_update_not_permitted")
 
@@ -1460,17 +1355,7 @@ def update_student_year_level(
             ParentStudentLink.status == "active",
         )) is not None
     if not allowed and "teacher" in actor_roles and user_has_tenant_permission(db, auth.user.id, tenant_uuid, "create_account_tenant"):
-        teacher_membership = db.scalar(select(TenantMembership).where(
-            TenantMembership.tenant_id == tenant_uuid,
-            TenantMembership.user_id == auth.user.id,
-            TenantMembership.status == "active",
-        ))
-        allowed = teacher_membership is not None and db.scalar(select(TeacherStudentAssignment.id).where(
-            TeacherStudentAssignment.tenant_id == tenant_uuid,
-            TeacherStudentAssignment.teacher_membership_id == teacher_membership.id,
-            TeacherStudentAssignment.student_id == profile.id,
-            TeacherStudentAssignment.is_active.is_(True),
-        )) is not None
+        allowed = True
     if not allowed:
         deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "student_year_level_update_not_permitted")
 
@@ -1524,23 +1409,6 @@ def list_parent_guardian_links(
         )
         .order_by(User.username_normalized)
     ).all()
-    if is_teacher and not (is_admin or is_operator):
-        teacher_membership_id = db.scalar(select(TenantMembership.id).where(
-            TenantMembership.tenant_id == tenant_uuid,
-            TenantMembership.user_id == auth.user.id,
-            TenantMembership.status == "active",
-        ))
-        assigned_ids = set(db.scalars(select(TeacherStudentAssignment.student_id).where(
-            TeacherStudentAssignment.tenant_id == tenant_uuid,
-            TeacherStudentAssignment.teacher_membership_id == teacher_membership_id,
-            TeacherStudentAssignment.is_active.is_(True),
-        )).all()) if teacher_membership_id is not None else set()
-        rows = [(link, student) for link, student in rows if db.scalar(
-            select(StudentProfile.id).where(
-                StudentProfile.tenant_id == tenant_uuid,
-                StudentProfile.user_id == student.id,
-            )
-        ) in assigned_ids]
     return [{"link_id": str(link.id), "user_id": str(student.id), "username": student.username} for link, student in rows]
 
 
@@ -1559,7 +1427,10 @@ def unlink_parent_and_student(
     is_operator = "operator" in actor_roles and user_has_tenant_permission(
         db, auth.user.id, tenant_uuid, "manage_account_tenant"
     )
-    if not (is_admin or is_operator):
+    is_teacher = "teacher" in actor_roles and user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "create_account_tenant"
+    )
+    if not (is_admin or is_operator or is_teacher):
         deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "guardian_link_not_permitted")
     link = db.scalar(select(ParentStudentLink).where(
         ParentStudentLink.id == link_id,
@@ -1651,21 +1522,6 @@ def link_parent_and_student(
         student_profile = StudentProfile(tenant_id=tenant_uuid, user_id=student_user.id)
         db.add(student_profile)
         db.flush()
-
-    if is_teacher and not (is_admin or is_operator):
-        teacher_membership_id = db.scalar(select(TenantMembership.id).where(
-            TenantMembership.tenant_id == tenant_uuid,
-            TenantMembership.user_id == auth.user.id,
-            TenantMembership.status == "active",
-        ))
-        is_assigned = teacher_membership_id is not None and db.scalar(select(TeacherStudentAssignment.id).where(
-            TeacherStudentAssignment.tenant_id == tenant_uuid,
-            TeacherStudentAssignment.teacher_membership_id == teacher_membership_id,
-            TeacherStudentAssignment.student_id == student_profile.id,
-            TeacherStudentAssignment.is_active.is_(True),
-        )) is not None
-        if not is_assigned:
-            deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "teacher_guardian_link_student_scope_denied")
 
     existing_link = db.scalar(
         select(ParentStudentLink).where(
@@ -1778,20 +1634,6 @@ def provision_linked_student(
         )
         db.add(profile)
         db.flush()
-        if is_teacher and not (is_admin or is_operator):
-            teacher_membership = db.scalar(select(TenantMembership).where(
-                TenantMembership.tenant_id == tenant_uuid,
-                TenantMembership.user_id == auth.user.id,
-                TenantMembership.status == "active",
-            ))
-            if teacher_membership is None:
-                deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "teacher_membership_not_found")
-            db.add(TeacherStudentAssignment(
-                tenant_id=tenant_uuid,
-                teacher_membership_id=teacher_membership.id,
-                student_id=profile.id,
-                is_active=True,
-            ))
         student_role = db.scalar(
             select(Role).where(Role.scope == "tenant", Role.code == "student")
         )
@@ -1827,15 +1669,6 @@ def provision_linked_student(
             tenant_id=tenant_uuid,
             resource_id=student.id,
         )
-        if is_teacher and not (is_admin or is_operator):
-            add_audit_event(
-                db,
-                "teacher_student_assignment_created",
-                "teacher_student_assignment",
-                actor_user_id=auth.user.id,
-                tenant_id=tenant_uuid,
-                resource_id=profile.id,
-            )
         add_audit_event(
             db,
             "guardian_student_link_created",
@@ -2477,7 +2310,6 @@ def revoke_user_sessions(
 def linked_account_labels(
     db: Session,
     tenant_id: UUID | None = None,
-    student_user_ids: set[UUID] | None = None,
 ) -> dict[UUID, list[str]]:
     parent_user = aliased(User)
     student_user = aliased(User)
@@ -2511,8 +2343,6 @@ def linked_account_labels(
     )
     if tenant_id is not None:
         query = query.where(ParentStudentLink.tenant_id == tenant_id)
-    if student_user_ids is not None:
-        query = query.where(student_user.id.in_(student_user_ids))
     rows = db.execute(query).all()
     names_by_account: dict[UUID, dict[str, set[str]]] = {}
     for parent_id, parent_username, parent_first, parent_last, student_id, student_username, student_first, student_last in rows:

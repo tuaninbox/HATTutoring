@@ -284,35 +284,6 @@ class StudentProfile(Base):
     )
 
 
-class TeacherStudentAssignment(Base):
-    __tablename__ = "teacher_student_assignments"
-
-    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    tenant_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
-    )
-    teacher_membership_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
-    student_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    __table_args__ = (
-        ForeignKeyConstraint(
-            ["teacher_membership_id", "tenant_id"],
-            ["tenant_memberships.id", "tenant_memberships.tenant_id"],
-            ondelete="CASCADE",
-            name="fk_teacher_assignment_membership_tenant",
-        ),
-        ForeignKeyConstraint(
-            ["student_id", "tenant_id"],
-            ["student_profiles.id", "student_profiles.tenant_id"],
-            ondelete="CASCADE",
-            name="fk_teacher_assignment_student_tenant",
-        ),
-        UniqueConstraint(
-            "tenant_id", "teacher_membership_id", "student_id", name="uq_teacher_student_assignment"
-        ),
-    )
-
-
 class ParentStudentLink(Base):
     __tablename__ = "parent_student_links"
 

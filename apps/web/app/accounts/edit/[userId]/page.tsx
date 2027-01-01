@@ -89,7 +89,7 @@ export default function EditAccountPage() {
   const canEditYearLevel = Boolean(isTenantAccount && isStudentAccount && account?.is_active && (isAdmin || isOperator || tenantRoles.includes("teacher")));
   const canManageContentPermissions = Boolean(isTenantAccount && (isParentAccount || isStudentAccount) && account?.is_active && (isAdmin || isOperator || tenantRoles.includes("teacher")));
   const canLinkStudent = Boolean(isTenantAccount && tenantAccount?.role_codes.includes("parent") && (isAdmin || isOperator || isTeacher));
-  const canUnlinkStudent = Boolean(isTenantAccount && tenantAccount?.role_codes.includes("parent") && (isAdmin || isOperator));
+  const canUnlinkStudent = Boolean(isTenantAccount && tenantAccount?.role_codes.includes("parent") && (isAdmin || isOperator || isTeacher));
   const studentCandidates = tenantAccounts.filter((item) =>
     item.user_id !== userId && item.role_codes.includes("student") && !linkedStudentAccounts.some((linked) => linked.user_id === item.user_id)
   );
@@ -338,7 +338,7 @@ export default function EditAccountPage() {
                 </div>}
               </div>
             </div>
-            {!isAdmin && !isOperator && tenantAccount && <p className="scope-note">Teachers can create Parent and Student accounts and link an assigned Student to a Parent. Only authorized administrators and operators can unlink guardian relationships.</p>}
+            {!isAdmin && !isOperator && tenantAccount && <p className="scope-note">Teachers can manage Parent and Student accounts and linked accounts across their organization.</p>}
             <div className="form-actions account-create-actions"><button className="button" type="submit" disabled={busy || !account.is_active || (isTenantAccount ? !canEditUsername && !canLinkStudent : !isAdmin) || (canLinkStudent && studentUserId !== "" && !guardianAttested)}>{busy ? "Saving…" : "Save account"}</button><button type="button" className="button button-quiet" disabled={busy} onClick={() => router.push("/?section=accounts")}>Close</button></div>
           </form>
         </>

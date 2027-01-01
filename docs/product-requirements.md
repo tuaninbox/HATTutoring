@@ -22,7 +22,7 @@ Overview content is determined by the signed-in role and stays inside that role'
 
 - Admins see account totals only, across the deployment.
 - Operators see account totals only for the organizations they operate.
-- Teachers see Parent and Student account totals for their assigned students and those students' linked guardians. They also see available tests/exercises and assigned students' results/work.
+- Teachers see Parent and Student account totals for their active organization. They also see available tests/exercises and curriculum-based results/work for all Students in that organization.
 - Parents see their linked student accounts, available tests/exercises for those students, and those linked students' results/work.
 - Students see available tests/exercises assigned to them and only their own results/work. They do not see account totals.
 
@@ -36,9 +36,9 @@ These navigation and Overview rules apply to all future UI work. Any change that
 - Settings omits the account ID detail box and shows the signed-in account's role in its place.
 - The Admin-only Organizations table displays each organization's account archive retention period and allows Admins to update it inline. Non-Admins do not receive or see this setting. Existing archive records retain their recorded purge date after a retention setting changes.
 
-- **Accounts** provides one scoped account table with an organization selector on the left and **New account** on the right of the toolbar, username, first name, last name, email, role, organization, linked accounts, status, and one icon-only Edit action per account. Do not show account IDs in the table. Active status uses a green icon and archived status a red icon. Parent rows show one **Student** label followed by comma-separated linked student names. Student rows show one **Guardian** label followed by comma-separated linked Parent names. Do not append organization names to linked account names. Each account may have multiple links. Search covers every account field, including roles, organization, linked accounts, and status. Search, role, and status filters remain visible. Each data column has a sort control. The column gear sits beside the Action header and selects visible columns. Pagination preserves the selected sort and authorization scope. Admins can select **All organizations** to include platform Admin accounts and accounts without tenant memberships, or select one organization. Operators see assigned organizations; Teachers see only permitted Parent/Student accounts. Parent and Student self-service remains in Settings.
+- **Accounts** provides one scoped account table with an organization selector on the left and **New account** on the right of the toolbar, username, first name, last name, email, role, organization, linked accounts, status, and one icon-only Edit action per account. Do not show account IDs in the table. Active status uses a green icon and archived status a red icon. Parent rows show one **Student** label followed by comma-separated linked student names. Student rows show one **Guardian** label followed by comma-separated linked Parent names. Do not append organization names to linked account names. Each account may have multiple links. Search covers every account field, including roles, organization, linked accounts, and status. Search, role, and status filters remain visible. Each data column has a sort control. The column gear sits beside the Action header and selects visible columns. Pagination preserves the selected sort and authorization scope. Admins can select **All organizations** to include platform Admin accounts and accounts without tenant memberships, or select one organization. Operators see assigned organizations; Teachers see all Parent and Student accounts in their active organization. Parent and Student self-service remains in Settings.
 - Admins and Operators can archive and unarchive accounts in their authorized scope from the Accounts table. Archiving revokes active sessions. Operators can unarchive only accounts whose memberships are all within their organization. Admins can permanently delete archived accounts. Operators can permanently delete an archived account only when all of its organization memberships are within the Operator's organization. Permanent deletion is immediate, irreversible, and audited. All archive, unarchive, and delete confirmations use the in-app confirmation dialog.
-- Authorized staff use **New account** in Accounts to provision accounts. Admins and Operators can choose Student when an organization is selected. Teachers can create Parent or Student accounts but cannot create another Teacher, Operator, or Admin. Student creation requires selecting an existing Parent in the same organization and attesting guardian verification, acceptance, relationship confirmation, and consent; the created Student is linked to that Parent. Every password-setting form asks for the password twice and rejects a mismatch. The Accounts page does not show **Create a linked Student account** or **Link existing accounts** sections. Account rows use a dedicated Edit page showing all visible details and editable controls only for fields the caller may change. The **Edit account** title matches the Accounts and Organizations headings. Username, First name, Last name, and the editable Year level selector are stacked in the left column, with Year level directly below Last name; do not repeat Year level in the top detail boxes. Email, New password, and Confirm new password are stacked in the right column. Parent accounts show a Linked students section to permitted viewers; Admins and Operators can link or unlink students there, and Teachers can link assigned Students but cannot unlink. Student accounts show their role and a **Guardian** detail box at the top. Linking requires guardian verification, acceptance, relationship confirmation, and consent, and does not change account roles. A Parent can link only to a Student in the same organization. Align Save account and Close at the bottom right of the form; Close uses the same `button button-quiet` style as the New account form.
+- Authorized staff use **New account** in Accounts to provision accounts. Admins and Operators can choose Student when an organization is selected. Teachers can create Parent or Student accounts but cannot create another Teacher, Operator, or Admin. Student creation requires selecting an existing Parent in the same organization and attesting guardian verification, acceptance, relationship confirmation, and consent; the created Student is linked to that Parent. Every password-setting form asks for the password twice and rejects a mismatch. The Accounts page does not show **Create a linked Student account** or **Link existing accounts** sections. Account rows use a dedicated Edit page showing all visible details and editable controls only for fields the caller may change. The **Edit account** title matches the Accounts and Organizations headings. Username, First name, Last name, and the editable Year level selector are stacked in the left column, with Year level directly below Last name; do not repeat Year level in the top detail boxes. Email, New password, and Confirm new password are stacked in the right column. Parent accounts show a Linked students section to permitted viewers; Admins, Operators, and Teachers can link or unlink students within their organization scope. Teachers can view and manage all Parent and Student accounts in their organization. Student accounts show their role and a **Guardian** detail box at the top. Linking requires guardian verification, acceptance, relationship confirmation, and consent, and does not change account roles. A Parent can link only to a Student in the same organization. Align Save account and Close at the bottom right of the form; Close uses the same `button button-quiet` style as the New account form.
 - Every account form that contains Username, First name, Last name, Organization, Email, Password, Confirm password, and Role uses the same two-column layout: Username, First name, Last name, and Organization on the left; Email, Password, Confirm password, and Role on the right. Stack the columns on narrow screens. While New account is open, hide the Accounts heading, introductory text, organization toolbar, filters, account table, and pagination; keep the new-account form and its Close action visible. Place Close next to the form's Save/Create button, using the same button sizing.
 - Navigation only shows sections the signed-in role can access. Overview and Accounts are shown to Admins, Operators, and Teachers; Organizations is shown only to Admins. Hide inaccessible menu items and do not render their empty placeholder pages.
 - All success and error notifications appear as compact, high-contrast boxes near the top center above primary navigation. Keep them short enough not to cover the signed-in user menu, allow extra width to reduce wrapping, and place the Close control at the box's far right edge. Include a clear status icon and heading, and dismiss automatically after five seconds.
@@ -92,12 +92,12 @@ Capabilities within assigned tenant(s) only:
 Capabilities:
 
 - Log in
-- View and edit only Parent and Student accounts in the teacher's tenant; do not list or expose other accounts.
+- View and edit all Parent and Student accounts in the teacher's active organization; do not list or expose other account roles.
 - Edit usernames and first/last names for permitted accounts; cannot edit managed account email/password.
 - Roles are read-only after account creation. Teachers cannot change account roles.
 - Create Parent and Student accounts within their tenant.
 - Cannot create another Teacher, Operator, or Admin account. A Teacher-created Student must be linked to an existing Parent in the same organization, with guardian verification, acceptance, relationship confirmation, and consent attested.
-- Link an existing Parent account to a Student assigned to the Teacher, with the same guardian verification and consent attestation. Teachers can create links but cannot unlink them; Admins and Operators retain link and unlink controls.
+- Link or unlink Parent/Student relationships within the Teacher's organization, with the same guardian verification and consent attestation required when linking. Admins and Operators retain link and unlink controls within their organization scope.
 - Parent accounts may be provisioned before a child link exists; access to student data remains unavailable until the guardian link is verified and consented. Student activation remains gated on that workflow.
 - Initiate password resets for Parent and Student accounts within their tenant.
 - Create practice sets
@@ -105,8 +105,8 @@ Capabilities:
 - Generate similar questions
 - Assign question sets
 - Use the tutoring navigation sections **Learn**, **Exercise**, and **Test**. Learn presents lessons; Exercise supports practice; Test presents an assessment.
-- View curriculum-based educational progress and submitted answers only for students or classes assigned to the teacher.
-- View student learning reports with curriculum-focused, nontechnical details for the teacher's assigned scope.
+- View curriculum-based educational progress and submitted answers for all students in the teacher's organization.
+- View curriculum-focused, nontechnical student learning reports for all students in the teacher's organization.
 - View learning information needed to support instruction, not private parent or family information or unrelated account details.
 
 ### Parent
@@ -154,7 +154,7 @@ Capabilities:
 
 ## Student Year Level and Question Access
 
-Store a student's year level on the student's organization-specific profile, using Australian Curriculum Year 1 through Year 12. A student may have a different profile in another organization. Admins may update it within their account-management scope; Operators within assigned organizations; Teachers for students assigned to them; Parents for their actively linked children; and Students for their own profile. Audit every change with actor, student, organization, old value, and new value. A missing year level blocks access to year-tagged learning content and should prompt an authorized user to set it.
+Store a student's year level on the student's organization-specific profile, using Australian Curriculum Year 1 through Year 12. A student may have a different profile in another organization. Admins may update it within their account-management scope; Operators within assigned organizations; Teachers for any Student in their organization; Parents for their actively linked children; and Students for their own profile. Audit every change with actor, student, organization, old value, and new value. A missing year level blocks access to year-tagged learning content and should prompt an authorized user to set it.
 
 Every question is tagged with one or two Australian Curriculum year levels, never more than two. Students may view and answer a question when at least one of its tagged year levels is equal to or lower than the student's current year level. They must not be able to discover or access questions tagged only above their level, including through direct API requests, search, generated sets, lessons, exercises, or tests. Apply this rule server-side to both reads and submissions. A question shared between year levels remains one question record with both year tags.
 
@@ -214,7 +214,7 @@ Provide Math, English, Chemistry, and Physics, aligned to the student's Australi
 
 For each question, display the question and an answer input.
 
-Every lesson, exercise, and test question and answer supports feedback from the student, the student's linked Parent, and the assigned Teacher, each within their authorized scope. Feedback is stored with the relevant content and answer context for review by a Teacher or an AI-assisted content-quality workflow. Feedback does not silently alter a published lesson, question, answer key, or rubric; an authorized review must approve a correction or improvement.
+Every lesson, exercise, and test question and answer supports feedback from the student, the student's linked Parent, and a Teacher in the same organization, each within their authorized scope. Feedback is stored with the relevant content and answer context for review by a Teacher or an AI-assisted content-quality workflow. Feedback does not silently alter a published lesson, question, answer key, or rubric; an authorized review must approve a correction or improvement.
 
 Available actions:
 
@@ -339,7 +339,7 @@ Show:
 - Student progress
 - Weak topics across students
 - Most common mistakes
-- Curriculum progress and question-type strengths/needs for assigned students and classes
+- Curriculum progress and question-type strengths/needs for students across the teacher's organization
 
 ## Student Dashboard
 
@@ -359,12 +359,12 @@ Show:
 
 Learning reports are curriculum-focused and omit technical audit details:
 
-- Teachers see nontechnical learning reports for students and classes assigned to them.
+- Teachers see nontechnical learning reports for every Student in their organization.
 - Parents see nontechnical learning reports only for their linked children.
 - Students see only results and work from their own lessons, exercises, and tests.
 - Admins and Operators use the separate technical audit trail defined in the Security Requirements; it is not a student learning report.
 
-Each lesson, exercise, and test question and answer supports feedback from the student, linked Parent, and assigned Teacher within their authorized scope. Store feedback with the related content/answer and its author so a Teacher or AI-assisted review can identify corrections and improvements. AI recommendations do not silently change published content, answer keys, or rubrics; an authorized review approves changes.
+Each lesson, exercise, and test question and answer supports feedback from the student, linked Parent, and a Teacher in the same organization within their authorized scope. Store feedback with the related content/answer and its author so a Teacher or AI-assisted review can identify corrections and improvements. AI recommendations do not silently change published content, answer keys, or rubrics; an authorized review approves changes.
 
 Export permissions are stored per Parent/Student account and are visible only in staff account-management views for Admins, Operators, and Teachers. Enforce tenant and student scope on the server:
 
