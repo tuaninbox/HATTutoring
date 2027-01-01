@@ -239,6 +239,13 @@ class AccountTablePreferences(BaseModel):
         return self
 
 
+class TableDisplayPreferences(BaseModel):
+    table_key: Literal["audit", "self_account", "backups", "organizations"]
+    visible_columns: list[str] = Field(min_length=1, max_length=24)
+    sort_by: str = Field(min_length=1, max_length=64)
+    sort_order: Literal["asc", "desc"] = "asc"
+
+
 class GuardianLinkRequest(BaseModel):
     parent_user_id: UUID
     student_user_id: UUID

@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FeedbackToast } from "./FeedbackToast";
+import { SelectableSortableTable } from "./SelectableSortableTable";
 
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type StudentYearLevelEntry = { tenant_id: string; tenant_name: string; student_user_id: string; username: string; year_level: number | null };
@@ -1166,15 +1167,27 @@ export default function Home() {
               <div className="section-heading"><div><h2>Audit</h2><p className="muted">Technical activity within your authorized scope.</p></div><button type="button" className="button button-quiet button-small" onClick={() => { setAuditOffset(0); setAuditEvents([]); setAuditRefresh((value) => value + 1); }}>Refresh</button></div>
               <label className="search-field">Search activity<input type="search" value={auditSearch} onChange={(event) => { setAuditSearch(event.target.value); setAuditOffset(0); setAuditEvents([]); }} placeholder="Account, action, route, or resource" /></label>
               {auditError && <p className="error" role="alert">{auditError}</p>}
-              <div className="table-scroll"><table className="data-table"><thead><tr><th>Date and time</th><th>Organization</th><th>Account</th><th>Activity</th><th>Page or endpoint</th><th>Result</th><th>IP address</th><th>Referrer</th><th>User agent</th><th>Latency</th><th>Request ID</th></tr></thead><tbody>
-                {auditEvents.map((event) => <tr key={event.id}>
-                  <td>{new Date(event.created_at).toLocaleString()}</td><td>{event.tenant_name ?? "Deployment"}</td><td>{event.actor_username ?? "Unauthenticated"}</td>
-                  <td>{event.action}</td><td><code>{event.method ? `${event.method} ` : ""}{event.path ?? event.resource_id ?? event.resource_type}</code></td>
-                  <td title={event.reason ?? undefined}>{event.status_code ? `${event.status_code} · ` : ""}{event.outcome}</td><td>{event.client_ip ?? "—"}</td><td>{event.referrer ?? "—"}</td>
-                  <td>{event.user_agent ?? "—"}</td><td>{event.duration_ms === null ? "—" : `${event.duration_ms} ms`}</td><td><code>{event.request_id ?? "—"}</code></td>
-                </tr>)}
-              </tbody></table></div>
-              {!auditError && auditEvents.length === 0 && <p className="empty">No audit events are available in your scope.</p>}
+              <SelectableSortableTable
+                tableKey="audit"
+                csrfToken={csrfToken}
+                rows={auditEvents}
+                rowKey={(event) => event.id}
+                emptyMessage={auditError ? "" : "No audit events are available in your scope."}
+                minWidth={1300}
+                columns={[
+                  { key: "created_at", label: "Date and time", value: (event) => event.created_at, render: (event) => new Date(event.created_at).toLocaleString() },
+                  { key: "tenant_name", label: "Organization", value: (event) => event.tenant_name ?? "Deployment", render: (event) => event.tenant_name ?? "Deployment" },
+                  { key: "actor_username", label: "Account", value: (event) => event.actor_username ?? "Unauthenticated", render: (event) => event.actor_username ?? "Unauthenticated" },
+                  { key: "action", label: "Activity", value: (event) => event.action, render: (event) => event.action },
+                  { key: "path", label: "Page or endpoint", value: (event) => event.path ?? event.resource_id ?? event.resource_type, render: (event) => <code>{event.method ? `${event.method} ` : ""}{event.path ?? event.resource_id ?? event.resource_type}</code> },
+                  { key: "result", label: "Result", value: (event) => `${event.status_code ?? ""} ${event.outcome}`, render: (event) => <span title={event.reason ?? undefined}>{event.status_code ? `${event.status_code} · ` : ""}{event.outcome}</span> },
+                  { key: "client_ip", label: "IP address", value: (event) => event.client_ip, render: (event) => event.client_ip ?? "—" },
+                  { key: "referrer", label: "Referrer", value: (event) => event.referrer, render: (event) => event.referrer ?? "—" },
+                  { key: "user_agent", label: "User agent", value: (event) => event.user_agent, render: (event) => event.user_agent ?? "—" },
+                  { key: "duration_ms", label: "Latency", value: (event) => event.duration_ms, render: (event) => event.duration_ms === null ? "—" : `${event.duration_ms} ms` },
+                  { key: "request_id", label: "Request ID", value: (event) => event.request_id, render: (event) => <code>{event.request_id ?? "—"}</code> }
+                ]}
+              />
               {auditTotal > auditEvents.length && <p className="muted">Showing the newest {auditEvents.length} of {auditTotal} events.</p>}
               {auditEvents.length < auditTotal && <div className="form-actions"><button type="button" className="button button-quiet" onClick={() => setAuditOffset(auditEvents.length)}>Load more activity</button></div>}
             </section>
@@ -1378,9 +1391,21 @@ export default function Home() {
           {!canManageAccounts && section === "accounts" && (
             <section className="panel">
               <div className="section-heading"><div><h2>Your account</h2></div></div>
-              <div className="table-scroll"><table className="data-table"><thead><tr><th>Username</th><th>First name</th><th>Last name</th><th>Email</th><th>Roles</th><th>Organization</th><th>Action</th></tr></thead><tbody><tr>
-                <td>{user.username}</td><td>{user.first_name}</td><td>{user.last_name}</td><td>{user.email ?? "—"}</td><td>{[...user.platform_roles, ...user.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role"}</td><td>{user.memberships.map((membership) => membership.tenant_name).join(", ") || "—"}</td><td><button type="button" className="table-icon-link" aria-label="Edit your account" title="Edit your account" onClick={() => setSection("settings")}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m12.8 3.2 4 4M4 16l2.7-.5L16 6.2a1.4 1.4 0 0 0-2-2l-9.3 9.3L4 16Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg></button></td>
-              </tr></tbody></table></div>
+              <SelectableSortableTable
+                tableKey="self_account"
+                csrfToken={csrfToken}
+                rows={[user]}
+                rowKey={(account) => account.user_id}
+                columns={[
+                  { key: "username", label: "Username", value: (account) => account.username, render: (account) => account.username },
+                  { key: "first_name", label: "First name", value: (account) => account.first_name, render: (account) => account.first_name },
+                  { key: "last_name", label: "Last name", value: (account) => account.last_name, render: (account) => account.last_name },
+                  { key: "email", label: "Email", value: (account) => account.email, render: (account) => account.email ?? "—" },
+                  { key: "roles", label: "Roles", value: (account) => [...account.platform_roles, ...account.memberships.flatMap((membership) => membership.roles)].join(", "), render: (account) => [...account.platform_roles, ...account.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role" },
+                  { key: "organization", label: "Organization", value: (account) => account.memberships.map((membership) => membership.tenant_name).join(", "), render: (account) => account.memberships.map((membership) => membership.tenant_name).join(", ") || "—" }
+                ]}
+                actions={() => <button type="button" className="table-icon-link" aria-label="Edit your account" title="Edit your account" onClick={() => setSection("settings")}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m12.8 3.2 4 4M4 16l2.7-.5L16 6.2a1.4 1.4 0 0 0-2-2l-9.3 9.3L4 16Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg></button>}
+              />
             </section>
           )}
 
@@ -1399,14 +1424,21 @@ export default function Home() {
                 {backupAdministration?.schedule.next_backup_at && <p className="muted">Next scheduled backup: {new Date(backupAdministration.schedule.next_backup_at).toLocaleString()}</p>}
                 <div className="settings-divider" />
                 <h3>Backup and restore history</h3>
-                <div className="table-scroll"><table className="data-table"><thead><tr><th>Requested</th><th>Operation</th><th>Status</th><th>Size</th><th>Details</th><th>Action</th></tr></thead><tbody>
-                  {(backupAdministration?.jobs ?? []).map((job) => <tr key={job.id}>
-                    <td>{new Date(job.requested_at).toLocaleString()}</td><td>{job.kind === "backup" ? "Database backup" : "Database restore"}</td><td>{job.status}</td>
-                    <td>{job.size_bytes === null ? "—" : `${(job.size_bytes / (1024 * 1024)).toFixed(1)} MB`}</td><td>{job.message ?? job.id}</td>
-                    <td>{job.kind === "backup" && job.status === "succeeded" && <button type="button" className="button button-quiet button-small" disabled={busy} onClick={() => requestRestore(job)}>Restore</button>}</td>
-                  </tr>)}
-                </tbody></table></div>
-                {!backupLoading && !(backupAdministration?.jobs.length) && <p className="empty">No backup operations have been recorded.</p>}
+                <SelectableSortableTable
+                  tableKey="backups"
+                  csrfToken={csrfToken}
+                  rows={backupAdministration?.jobs ?? []}
+                  rowKey={(job) => job.id}
+                  emptyMessage={backupLoading ? "" : "No backup operations have been recorded."}
+                  columns={[
+                    { key: "requested_at", label: "Requested", value: (job) => job.requested_at, render: (job) => new Date(job.requested_at).toLocaleString() },
+                    { key: "kind", label: "Operation", value: (job) => job.kind, render: (job) => job.kind === "backup" ? "Database backup" : "Database restore" },
+                    { key: "status", label: "Status", value: (job) => job.status, render: (job) => job.status },
+                    { key: "size_bytes", label: "Size", value: (job) => job.size_bytes, render: (job) => job.size_bytes === null ? "—" : `${(job.size_bytes / (1024 * 1024)).toFixed(1)} MB` },
+                    { key: "details", label: "Details", value: (job) => job.message ?? job.id, render: (job) => job.message ?? job.id }
+                  ]}
+                  actions={(job) => job.kind === "backup" && job.status === "succeeded" ? <button type="button" className="button button-quiet button-small" disabled={busy} onClick={() => requestRestore(job)}>Restore</button> : null}
+                />
               </section>
           )}
 
@@ -1414,20 +1446,19 @@ export default function Home() {
               <section className="panel">
                 <div className="section-heading"><div><h2>Organizations</h2></div>{!addTenantOpen && <button className="button" type="button" aria-expanded={false} aria-controls="new-organization-form" onClick={() => setAddTenantOpen(true)}>Add organization</button>}</div>
                 <p className="muted form-intro">Manage all organizations in this deployment.</p>
-                <div className="table-scroll">
-                  <table className="data-table">
-                    <thead><tr><th>Name</th><th>Slug</th><th>Archive retention</th><th>Action</th></tr></thead>
-                    <tbody>{tenants.map((tenant) => (
-                      <tr key={tenant.id}>
-                        <td>{editTenantId === tenant.id ? <input aria-label="Organization name" required maxLength={160} value={editTenantName} onChange={(event) => setEditTenantName(event.target.value)} /> : tenant.name}</td>
-                        <td>{editTenantId === tenant.id ? <input aria-label="Organization slug" required minLength={2} maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={editTenantSlug} onChange={(event) => setEditTenantSlug(event.target.value)} /> : tenant.slug}</td>
-                        <td>{editTenantId === tenant.id ? <label className="retention-cell"><input aria-label="Account archive retention in days" type="number" required min={1} max={3650} value={editTenantRetentionDays} onChange={(event) => setEditTenantRetentionDays(event.target.value)} /> days</label> : `${tenant.archive_retention_days ?? 30} days`}</td>
-                        <td>{editTenantId === tenant.id ? <form className="account-row-actions" onSubmit={handleUpdateTenant}><button type="submit" className="button button-small" disabled={busy}>{busy ? "Saving…" : "Save"}</button><button type="button" className="button button-quiet button-small" onClick={() => setEditTenantId("")}>Cancel</button></form> : <button type="button" className="button button-quiet button-small" onClick={() => { setEditTenantId(tenant.id); setEditTenantName(tenant.name); setEditTenantSlug(tenant.slug); setEditTenantRetentionDays(String(tenant.archive_retention_days ?? 30)); }}>Edit</button>}</td>
-                      </tr>
-                    ))}</tbody>
-                  </table>
-                </div>
-                {tenants.length === 0 && <p className="empty">No tenants exist yet. Create one before assigning accounts.</p>}
+                <SelectableSortableTable
+                  tableKey="organizations"
+                  csrfToken={csrfToken}
+                  rows={tenants}
+                  rowKey={(tenant) => tenant.id}
+                  emptyMessage="No tenants exist yet. Create one before assigning accounts."
+                  columns={[
+                    { key: "name", label: "Name", value: (tenant) => tenant.name, render: (tenant) => editTenantId === tenant.id ? <input aria-label="Organization name" required maxLength={160} value={editTenantName} onChange={(event) => setEditTenantName(event.target.value)} /> : tenant.name },
+                    { key: "slug", label: "Slug", value: (tenant) => tenant.slug, render: (tenant) => editTenantId === tenant.id ? <input aria-label="Organization slug" required minLength={2} maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={editTenantSlug} onChange={(event) => setEditTenantSlug(event.target.value)} /> : tenant.slug },
+                    { key: "archive_retention_days", label: "Archive retention", value: (tenant) => tenant.archive_retention_days ?? 30, render: (tenant) => editTenantId === tenant.id ? <label className="retention-cell"><input aria-label="Account archive retention in days" type="number" required min={1} max={3650} value={editTenantRetentionDays} onChange={(event) => setEditTenantRetentionDays(event.target.value)} /> days</label> : `${tenant.archive_retention_days ?? 30} days` }
+                  ]}
+                  actions={(tenant) => editTenantId === tenant.id ? <form className="account-row-actions" onSubmit={handleUpdateTenant}><button type="submit" className="button button-small" disabled={busy}>{busy ? "Saving…" : "Save"}</button><button type="button" className="button button-quiet button-small" onClick={() => setEditTenantId("")}>Cancel</button></form> : <button type="button" className="button button-quiet button-small" onClick={() => { setEditTenantId(tenant.id); setEditTenantName(tenant.name); setEditTenantSlug(tenant.slug); setEditTenantRetentionDays(String(tenant.archive_retention_days ?? 30)); }}>Edit</button>}
+                />
                 {addTenantOpen && <form id="new-organization-form" className="form-grid admin-form" onSubmit={handleCreateTenant}>
                   <h3 className="subheading form-actions">Add new organization</h3>
                   <label>Tenant name

@@ -61,6 +61,7 @@ from app.schemas import (
     TenantAccountSummary,
     TenantAccountTablePage,
     TenantSummary,
+    TableDisplayPreferences,
     UpdateAccountProfileRequest,
     AccountTablePreferences,
     UpdateEmailRequest,
@@ -420,7 +421,7 @@ def auth_me(
             db, auth.user.id, "manage_tenant_all"
         ),
         can_view_audit=(
-            user_has_platform_permission(db, auth.user.id, "manage_account_all")
+            user_has_platform_permission(db, auth.user.id, "manage_tenant_all")
             or any(
                 "operator" in membership.roles
                 and user_has_tenant_permission(
@@ -822,6 +823,61 @@ DEFAULT_ACCOUNT_TABLE_PREFERENCES = {
     "sort_by": "username",
     "sort_order": "asc",
 }
+
+TABLE_DISPLAY_COLUMNS = {
+    "audit": ["created_at", "tenant_name", "actor_username", "action", "path", "result", "client_ip", "referrer", "user_agent", "duration_ms", "request_id"],
+    "self_account": ["username", "first_name", "last_name", "email", "roles", "organization"],
+    "backups": ["requested_at", "kind", "status", "size_bytes", "details"],
+    "organizations": ["name", "slug", "archive_retention_days"],
+}
+
+
+def default_table_display_preferences(table_key: str) -> dict[str, object]:
+    columns = TABLE_DISPLAY_COLUMNS[table_key]
+    return {"visible_columns": columns, "sort_by": columns[0], "sort_order": "asc"}
+
+
+@app.get("/api/v1/auth/account/table-preferences/{table_key}")
+def get_table_display_preferences(
+    table_key: str,
+    auth: AuthContext = Depends(require_auth),
+) -> dict[str, object]:
+    if table_key not in TABLE_DISPLAY_COLUMNS:
+        raise HTTPException(status_code=404, detail="Table preferences not found")
+    saved = (auth.user.preferences or {}).get("table_preferences", {}).get(table_key, {})
+    allowed = set(TABLE_DISPLAY_COLUMNS[table_key])
+    visible = [column for column in saved.get("visible_columns", []) if column in allowed]
+    sort_by = saved.get("sort_by") if saved.get("sort_by") in allowed else TABLE_DISPLAY_COLUMNS[table_key][0]
+    return {
+        "visible_columns": visible or TABLE_DISPLAY_COLUMNS[table_key],
+        "sort_by": sort_by,
+        "sort_order": saved.get("sort_order") if saved.get("sort_order") in {"asc", "desc"} else "asc",
+    }
+
+
+@app.patch("/api/v1/auth/account/table-preferences")
+def update_table_display_preferences(
+    payload: TableDisplayPreferences,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    require_csrf(request, db, auth)
+    allowed = set(TABLE_DISPLAY_COLUMNS[payload.table_key])
+    if not set(payload.visible_columns).issubset(allowed) or payload.sort_by not in allowed:
+        raise HTTPException(status_code=422, detail="Invalid table column preference")
+    current = dict(auth.user.preferences or {})
+    table_preferences = dict(current.get("table_preferences") or {})
+    table_preferences[payload.table_key] = {
+        "visible_columns": payload.visible_columns,
+        "sort_by": payload.sort_by,
+        "sort_order": payload.sort_order,
+    }
+    current["table_preferences"] = table_preferences
+    auth.user.preferences = current
+    add_audit_event(db, "table_display_preferences_changed", "user", actor_user_id=auth.user.id, resource_id=auth.user.id)
+    db.commit()
+    return table_preferences[payload.table_key]
 
 
 @app.get("/api/v1/auth/account/preferences", response_model=AccountTablePreferences)

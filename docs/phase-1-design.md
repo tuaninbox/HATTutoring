@@ -212,7 +212,7 @@ erDiagram
 **Entity notes**
 
 - `Tenant`: organization boundary. Tenant-owned rows carry `tenant_id`; related rows must reference records from the same tenant.
-- `User`: global login identity with a globally unique normalized username, first and last names, email, password hash, status, IANA timezone preference (default UTC), validated JSON UI preferences (including account-table columns and sort order), and timestamps. One user may have memberships and one role in each tenant.
+- `User`: global login identity with a globally unique normalized username, first and last names, email, password hash, status, IANA timezone preference (default UTC), validated JSON UI preferences (including visible columns and sort order for each available table), and timestamps. One user may have memberships and one role in each tenant.
 - `TenantMembership`: user-to-tenant membership and status, plus Parent/Student content-copy and exercise-PDF-export permission flags (both default off; staff-managed and not exposed in Parent/Student self-service settings). Tenant roles are granted through the membership and cannot be inferred from client input.
 - `Role`, `Permission`, `RolePermission`, `TenantRoleGrant`, `PlatformRoleGrant`: explicit permission catalog and role grants. `Admin` is a platform-scoped role; `Operator`, `Teacher`, `Parent`, and `Student` are tenant-scoped. Role changes are audited.
 - `ExternalIdentity`: unique `(provider, subject)` mapping to a user. Email is an attribute, not an external identity key. Account linking requires an authenticated, verified flow.
@@ -253,6 +253,7 @@ Base path: `/api/v1`. JSON request/response bodies use snake_case. IDs are opaqu
 | `PATCH /auth/account/profile` | Authenticated + session-bound CSRF | Updates the current user's first and last name. |
 | `PATCH /auth/account/timezone` | Authenticated + session-bound CSRF | Saves a validated IANA timezone preference for the current user. Timestamp storage remains UTC. |
 | `GET /auth/account/preferences` / `PATCH /auth/account/preferences` | Authenticated; PATCH requires session-bound CSRF | Reads or saves the caller's validated per-user UI preferences, currently visible account columns and account-table sort order. Never accepts tenant permission fields. |
+| `GET /auth/account/table-preferences/{table_key}` / `PATCH /auth/account/table-preferences` | Authenticated; PATCH requires session-bound CSRF | Reads or saves visible data columns and sort selection for Audit, self-account, backup history, and Organizations tables. Server validates each table's allowed column keys and preserves preferences in the caller's profile. |
 | `GET /auth/csrf` | Public pre-auth bootstrap or authenticated bootstrap | Without a session, creates a short-lived one-use pre-auth challenge and returns token plus `Set-Cookie: __Host-preauth`; with a session, returns/rotates a session-bound CSRF token. |
 | `GET /tenants` | Authenticated; Admin may list all, other users only their memberships | Returns tenants the caller is allowed to select. |
 | `POST /tenants` | Admin | Creates a tenant and initial Operator membership; records an audit event. |
