@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ConfirmDialog } from "../../../ConfirmDialog";
 import { FeedbackToast } from "../../../FeedbackToast";
@@ -49,6 +49,24 @@ export default function EditAccountPage() {
   const [notice, setNotice] = useState("");
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    function dismissUserMenu(event: PointerEvent) {
+      const target = event.target;
+      if (target instanceof Node && !userMenuRef.current?.contains(target)) setUserMenuOpen(false);
+    }
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setUserMenuOpen(false);
+    }
+    document.addEventListener("pointerdown", dismissUserMenu);
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissUserMenu);
+      document.removeEventListener("keydown", dismissOnEscape);
+    };
+  }, [userMenuOpen]);
 
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
   const tenantRoles = user?.memberships.find((membership) => membership.tenant_id === tenantId)?.roles ?? [];
@@ -239,7 +257,7 @@ export default function EditAccountPage() {
           <a className="active" aria-current="page" href="/?section=accounts">Accounts</a>
           <a href="/?section=administration">Organizations</a>
         </nav>}
-        {user && <div className="user-menu-wrap">
+        {user && <div className="user-menu-wrap" ref={userMenuRef}>
           <button type="button" className="user-menu-trigger" aria-haspopup="menu" aria-expanded={userMenuOpen} onClick={() => setUserMenuOpen((open) => !open)}>
             {user.username}<svg className="user-menu-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>

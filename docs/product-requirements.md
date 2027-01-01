@@ -48,6 +48,9 @@ These navigation and Overview rules apply to all future UI work. Any change that
 
 ### Signed-in user menu and timezone
 
+- Dismiss the signed-in user menu when the user clicks or taps outside it or presses Escape.
+- Dismiss the Accounts column selection popup when the user clicks or taps outside it or presses Escape.
+
 - The top-right corner of every authenticated page shows the signed-in user's name as a clickable menu trigger. The menu contains **Settings** and **Log out**, each with font size reduced by 3px from the current menu item size.
 - Settings shows the user's own account details and self-service edit controls. Email and password changes require current-password verification. Other profile preferences follow their own validation rules.
 - Settings includes a timezone preference selected from supported IANA timezone identifiers. Display dates and times in that timezone across the application. Store timestamps in UTC; changing the preference changes presentation only.

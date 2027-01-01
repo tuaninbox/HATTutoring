@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FeedbackToast } from "./FeedbackToast";
 
@@ -150,6 +150,30 @@ export default function Home() {
   const [confirmAccountPassword, setConfirmAccountPassword] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [timezoneDraft, setTimezoneDraft] = useState("UTC");
+  const userMenuRef = useRef<HTMLDivElement>(null);
+  const columnMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!userMenuOpen && !columnMenuOpen) return;
+    function dismissPopups(event: PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (userMenuOpen && !userMenuRef.current?.contains(target)) setUserMenuOpen(false);
+      if (columnMenuOpen && !columnMenuRef.current?.contains(target)) setColumnMenuOpen(false);
+    }
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setUserMenuOpen(false);
+        setColumnMenuOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", dismissPopups);
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissPopups);
+      document.removeEventListener("keydown", dismissOnEscape);
+    };
+  }, [columnMenuOpen, userMenuOpen]);
 
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
   const canManageAccounts = isAdmin || Boolean(user?.memberships.some((membership) => membership.roles.includes("operator") || membership.roles.includes("teacher")));
@@ -717,7 +741,7 @@ export default function Home() {
           </nav>
         )}
         {user && (
-          <div className="user-menu-wrap">
+          <div className="user-menu-wrap" ref={userMenuRef}>
             <button type="button" className="user-menu-trigger" aria-haspopup="menu" aria-expanded={userMenuOpen} onClick={() => setUserMenuOpen((open) => !open)}>
               {user.username}<svg className="user-menu-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
             </button>
@@ -907,7 +931,7 @@ export default function Home() {
                       <thead>
                         <tr>
                           {ACCOUNT_COLUMNS.filter((column) => visibleAccountColumns[column.key]).map((column) => <th key={column.key} aria-sort={accountSortBy === column.key ? accountSortOrder === "asc" ? "ascending" : "descending" : "none"}><button type="button" className="sort-header" aria-label={`Sort by ${column.label}`} onClick={() => { if (accountSortBy === column.key) setAccountSortOrder((order) => order === "asc" ? "desc" : "asc"); else { setAccountSortBy(column.key); setAccountSortOrder("asc"); } setAccountOffset(0); }}>{column.label}<span aria-hidden="true">{accountSortBy === column.key ? accountSortOrder === "asc" ? "↑" : "↓" : "↕"}</span></button></th>)}
-                          <th><div className="action-header">Action<div className="column-menu-wrap"><button type="button" className="table-icon-link column-menu-trigger" aria-label="Choose visible account columns" title="Choose visible columns" aria-expanded={columnMenuOpen} onClick={() => setColumnMenuOpen((open) => !open)}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="2.4" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.6v2M10 15.4v2M17.4 10h-2M4.6 10h-2m12.6-5.2-1.4 1.4M6.2 13.8l-1.4 1.4m10.4 0-1.4-1.4m-7.6-7.6L4.8 4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></button>{columnMenuOpen && <div className="column-menu" role="group" aria-label="Visible account columns">{ACCOUNT_COLUMNS.map((column) => <label key={column.key}><input type="checkbox" checked={visibleAccountColumns[column.key]} disabled={visibleAccountColumns[column.key] && visibleAccountColumnCount === 1} onChange={() => setVisibleAccountColumns((current) => ({ ...current, [column.key]: !current[column.key] }))} />{column.label}</label>)}</div>}</div></div></th>
+                          <th><div className="action-header">Action<div className="column-menu-wrap" ref={columnMenuRef}><button type="button" className="table-icon-link column-menu-trigger" aria-label="Choose visible account columns" title="Choose visible columns" aria-expanded={columnMenuOpen} onClick={() => setColumnMenuOpen((open) => !open)}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="2.4" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.6v2M10 15.4v2M17.4 10h-2M4.6 10h-2m12.6-5.2-1.4 1.4M6.2 13.8l-1.4 1.4m10.4 0-1.4-1.4m-7.6-7.6L4.8 4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></button>{columnMenuOpen && <div className="column-menu" role="group" aria-label="Visible account columns">{ACCOUNT_COLUMNS.map((column) => <label key={column.key}><input type="checkbox" checked={visibleAccountColumns[column.key]} disabled={visibleAccountColumns[column.key] && visibleAccountColumnCount === 1} onChange={() => setVisibleAccountColumns((current) => ({ ...current, [column.key]: !current[column.key] }))} />{column.label}</label>)}</div>}</div></div></th>
                         </tr>
                       </thead>
                       <tbody>{visibleAccountRows.map((account) => (
