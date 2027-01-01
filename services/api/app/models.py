@@ -351,11 +351,13 @@ class AuditEvent(Base):
     tenant_id: Mapped[UUID | None] = mapped_column(
         Uuid, ForeignKey("tenants.id", ondelete="SET NULL")
     )
+    event_class: Mapped[str] = mapped_column(String(24), nullable=False, default="activity", server_default="activity")
     action: Mapped[str] = mapped_column(String(80), nullable=False)
     resource_type: Mapped[str] = mapped_column(String(80), nullable=False)
     resource_id: Mapped[str | None] = mapped_column(String(80))
     outcome: Mapped[str] = mapped_column(String(16), nullable=False, default="success")
     reason: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict[str, object] | None] = mapped_column(JSON)
     request_id: Mapped[str | None] = mapped_column(String(64))
     request_method: Mapped[str | None] = mapped_column(String(10))
     request_path: Mapped[str | None] = mapped_column(String(512))
@@ -366,6 +368,7 @@ class AuditEvent(Base):
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = (
+        CheckConstraint("event_class IN ('technical_request', 'activity')", name="ck_audit_event_class"),
         CheckConstraint("outcome IN ('success', 'failure')", name="ck_audit_event_outcome"),
         Index("ix_audit_events_tenant_created", "tenant_id", "created_at"),
     )

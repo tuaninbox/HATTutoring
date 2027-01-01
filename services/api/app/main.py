@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from app.audit import add_audit_event
+from app.audit import add_audit_event, reset_audit_request_context, set_audit_request_context
 from app.auth import AuthContext, parse_tenant_id, require_auth
 from app.config import get_settings
 from app.db import SessionLocal, get_db
@@ -114,8 +114,14 @@ def sanitize_referrer(value: str | None) -> str | None:
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     request.state.request_id = str(uuid4())
+    route = request.scope.get("route")
+    route_path = getattr(route, "path", request.url.path)[:512]
+    audit_context_token = set_audit_request_context(request.state.request_id, request.method[:10], route_path)
     started_at = perf_counter()
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    finally:
+        reset_audit_request_context(audit_context_token)
     response.headers["X-Request-ID"] = request.state.request_id
     if request.url.path.startswith("/api/v1/auth"):
         response.headers["Cache-Control"] = "no-store"
@@ -163,11 +169,13 @@ async def request_context(request: Request, call_next):
                 audit_db.add(AuditEvent(
                     actor_user_id=actor_user_id,
                     tenant_id=tenant_id,
-                    action="api_request" if response.status_code < 400 else "api_request_failed",
+                    event_class="technical_request",
+                    action="technical_request" if response.status_code < 400 else "technical_request_failed",
                     resource_type="endpoint",
                     resource_id=route_path[:80],
                     outcome="failure" if response.status_code >= 400 else "success",
                     reason=f"HTTP {response.status_code}",
+                    details={"http_status": response.status_code},
                     request_id=request.state.request_id,
                     request_method=request.method[:10],
                     request_path=route_path[:512],
@@ -449,6 +457,7 @@ def update_account_profile(
         "user",
         actor_user_id=auth.user.id,
         resource_id=auth.user.id,
+        details={"changed_fields": [field for field in ("first_name", "last_name") if field in payload.model_fields_set]},
     )
     db.commit()
     return {"first_name": auth.user.first_name, "last_name": auth.user.last_name}
@@ -631,10 +640,12 @@ def list_audit_events(
         "actor_username": username,
         "tenant_id": str(event.tenant_id) if event.tenant_id else None,
         "action": event.action,
+        "event_class": event.event_class,
         "resource_type": event.resource_type,
         "resource_id": event.resource_id,
         "outcome": event.outcome,
         "reason": event.reason,
+        "details": event.details,
         "request_id": event.request_id,
         "method": event.request_method,
         "path": event.request_path,
@@ -825,7 +836,7 @@ DEFAULT_ACCOUNT_TABLE_PREFERENCES = {
 }
 
 TABLE_DISPLAY_COLUMNS = {
-    "audit": ["created_at", "tenant_name", "actor_username", "action", "path", "result", "client_ip", "referrer", "user_agent", "duration_ms", "request_id"],
+    "audit": ["created_at", "tenant_name", "actor_username", "action", "target", "path", "result", "client_ip", "referrer", "user_agent", "duration_ms", "request_id"],
     "self_account": ["username", "first_name", "last_name", "email", "roles", "organization"],
     "backups": ["requested_at", "kind", "status", "size_bytes", "details"],
     "organizations": ["name", "slug", "archive_retention_days"],
@@ -875,7 +886,14 @@ def update_table_display_preferences(
     }
     current["table_preferences"] = table_preferences
     auth.user.preferences = current
-    add_audit_event(db, "table_display_preferences_changed", "user", actor_user_id=auth.user.id, resource_id=auth.user.id)
+    add_audit_event(
+        db,
+        "table_display_preferences_changed",
+        "user",
+        actor_user_id=auth.user.id,
+        resource_id=auth.user.id,
+        details={"table_key": payload.table_key, "changed_fields": ["visible_columns", "sort_by", "sort_order"]},
+    )
     db.commit()
     return table_preferences[payload.table_key]
 
@@ -1157,6 +1175,7 @@ def update_admin_account(
         "user",
         actor_user_id=auth.user.id,
         resource_id=target.id,
+        details={"changed_fields": sorted(set(payload.model_fields_set) - {"new_password", "password_confirmation"})},
     )
     if "email" in payload.model_fields_set and old_email != target.email:
         add_audit_event(db, "managed_account_email_changed", "user", actor_user_id=auth.user.id, resource_id=target.id)
@@ -1252,6 +1271,7 @@ def update_tenant(
         actor_user_id=auth.user.id,
         tenant_id=tenant.id,
         resource_id=tenant.id,
+        details={"changed_fields": sorted(payload.model_fields_set)},
     )
     db.commit()
     return TenantSummary.model_validate(tenant)
@@ -1609,6 +1629,7 @@ def update_tenant_account(
         actor_user_id=auth.user.id,
         tenant_id=tenant_uuid,
         resource_id=target.id,
+        details={"changed_fields": sorted(set(payload.model_fields_set) - {"new_password", "password_confirmation"})},
     )
     if "email" in payload.model_fields_set and old_email != target.email:
         add_audit_event(db, "managed_account_email_changed", "user", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=target.id)

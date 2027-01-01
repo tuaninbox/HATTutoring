@@ -33,7 +33,7 @@ These navigation and Overview rules apply to all future UI work. Any change that
 
 ### Audit and Administration
 
-The Audit menu is available to Admins and Operators. Admins can review deployment-wide endpoint and application activity; Operators can review events only for organizations they manage. Audit entries include actor, organization, page or API route, referrer, IP address, UTC date/time, outcome, status, and latency, while excluding secrets and learning content. Teachers, Parents, and Students use curriculum-facing reports and do not see technical audit data.
+The Audit menu is available to Admins and Operators. Admins can review deployment-wide endpoint and application activity; Operators can review events only for organizations they manage. Show readable semantic activity (what the user did, target, and safe changed-field details) separately from labeled technical request records (route, method, status, latency, and request ID). Link both by request ID. Audit entries include actor, organization, sanitized referrer, trusted IP address, UTC date/time, outcome, and safe details, while excluding secrets and learning content. Teachers, Parents, and Students use curriculum-facing reports and do not see technical audit data.
 
 The Admin-only Administration menu contains deployment backup/restore. Admins can configure scheduled full-database backups, request a manual backup, inspect backup status, and restore a verified backup after explicit confirmation. Restore runs in maintenance mode and is fully audited. Non-Admin roles cannot access deployment backup or restore controls.
 

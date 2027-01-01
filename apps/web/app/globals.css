@@ -130,6 +130,7 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .sort-header span { color: var(--green); font-size: 14px; }
 .audit-data-table { table-layout: fixed; }
 .audit-data-table th, .audit-data-table td { overflow-wrap: anywhere; }
+.audit-event-details { display: block; margin-top: 0.2rem; color: var(--muted); font-size: 0.86em; }
 .table-icon-link { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 8px; color: var(--green); background: white; }
 .table-icon-link:hover { background: #f1f8f3; }
 .table-icon-link svg { width: 17px; height: 17px; }

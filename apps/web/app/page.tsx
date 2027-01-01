@@ -22,7 +22,7 @@ type CurrentUser = {
 type Tenant = { id: string; name: string; slug: string; archive_retention_days?: number };
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
-type AuditEvent = { id: string; created_at: string; actor_username: string | null; tenant_name: string | null; action: string; resource_type: string; resource_id: string | null; outcome: string; reason: string | null; request_id: string | null; method: string | null; path: string | null; referrer: string | null; client_ip: string | null; user_agent: string | null; status_code: number | null; duration_ms: number | null };
+type AuditEvent = { id: string; created_at: string; actor_username: string | null; tenant_name: string | null; action: string; event_class: "activity" | "technical_request"; details: Record<string, unknown> | null; resource_type: string; resource_id: string | null; outcome: string; reason: string | null; request_id: string | null; method: string | null; path: string | null; referrer: string | null; client_ip: string | null; user_agent: string | null; status_code: number | null; duration_ms: number | null };
 type AuditPage = { items: AuditEvent[]; total: number; offset: number; limit: number };
 type BackupJob = { id: string; kind: "backup" | "restore"; status: "queued" | "running" | "succeeded" | "failed" | "expired"; requested_at: string; started_at: string | null; completed_at: string | null; source_backup_id: string | null; size_bytes: number | null; message: string | null };
 type BackupAdministration = { schedule: { enabled: boolean; interval_hours: number; retention_days: number; next_backup_at: string | null }; jobs: BackupJob[] };
@@ -36,6 +36,60 @@ type AccountTablePreferences = { visible_columns: Record<AccountColumnKey, boole
 type Overview = { active_accounts_by_role: Record<string, number>; archived_accounts_by_role: Record<string, number>; organization_total: number; linked_student_accounts: string[] };
 type ApiError = { error?: { message?: string }; detail?: string };
 type ConfirmRequest = { title: string; message: string; confirmLabel: string; danger?: boolean; onConfirm: () => void };
+
+function auditActivityLabel(event: AuditEvent): string {
+  if (event.event_class === "technical_request") {
+    return event.outcome === "failure" ? "Technical request failed" : "Technical request";
+  }
+  const labels: Record<string, string> = {
+    table_display_preferences_changed: "Changed table display preferences",
+    account_created: "Created account",
+    account_provisioned: "Created account",
+    tenant_account_created: "Created organization account",
+    tenant_account_provisioned: "Created organization account",
+    student_account_provisioned: "Created student account",
+    tenant_created: "Created organization",
+    tenant_updated: "Updated organization",
+    account_updated: "Updated account",
+    tenant_account_updated: "Updated organization account",
+    tenant_membership_roles_changed: "Changed account organization role",
+    account_profile_changed: "Updated profile name",
+    account_timezone_changed: "Changed timezone",
+    account_preferences_changed: "Changed account preferences",
+    account_email_changed: "Changed email address",
+    account_password_changed: "Changed password",
+    account_email_change_failed: "Email change failed",
+    account_password_change_failed: "Password change failed",
+    learner_content_permissions_changed: "Changed learning content permissions",
+    student_year_level_changed: "Changed student year level",
+    managed_account_email_changed: "Changed account email",
+    managed_account_password_changed: "Changed account password",
+    account_archived: "Archived account",
+    account_unarchived: "Unarchived account",
+    account_restored: "Restored account",
+    account_permanently_deleted: "Permanently deleted account",
+    guardian_student_link_created: "Linked guardian and student accounts",
+    guardian_student_link_revoked: "Unlinked guardian and student accounts",
+    audit_events_viewed: "Viewed audit activity",
+    authorization_denied: "Access denied",
+    login_succeeded: "Signed in",
+    login_failed: "Sign in failed",
+    logout: "Signed out",
+    backup_requested: "Requested database backup",
+    backup_restore_requested: "Requested database restore",
+  };
+  return labels[event.action] ?? event.action.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase());
+}
+
+function auditDetailsLabel(details: Record<string, unknown> | null): string | null {
+  if (!details) return null;
+  const tableKey = typeof details.table_key === "string" ? details.table_key.replaceAll("_", " ") : null;
+  const changedFields = Array.isArray(details.changed_fields)
+    ? details.changed_fields.filter((field): field is string => typeof field === "string").map((field) => field.replaceAll("_", " "))
+    : [];
+  const parts = [tableKey ? `Table: ${tableKey}` : null, changedFields.length ? `Changed: ${changedFields.join(", ")}` : null];
+  return parts.filter(Boolean).join(" · ") || null;
+}
 
 const ACCOUNT_COLUMNS: { key: AccountColumnKey; label: string }[] = [
   { key: "username", label: "Username" },
@@ -1164,7 +1218,7 @@ export default function Home() {
 
           {(isAdmin || hasOperatorRole) && section === "audit" && (
             <section className="panel">
-              <div className="section-heading"><div><h2>Audit</h2><p className="muted">Technical activity within your authorized scope.</p></div><button type="button" className="button button-quiet button-small" onClick={() => { setAuditOffset(0); setAuditEvents([]); setAuditRefresh((value) => value + 1); }}>Refresh</button></div>
+              <div className="section-heading"><div><h2>Audit</h2><p className="muted">User actions and technical requests within your authorized scope.</p></div><button type="button" className="button button-quiet button-small" onClick={() => { setAuditOffset(0); setAuditEvents([]); setAuditRefresh((value) => value + 1); }}>Refresh</button></div>
               <label className="search-field">Search activity<input type="search" value={auditSearch} onChange={(event) => { setAuditSearch(event.target.value); setAuditOffset(0); setAuditEvents([]); }} placeholder="Account, action, route, or resource" /></label>
               {auditError && <p className="error" role="alert">{auditError}</p>}
               <SelectableSortableTable
@@ -1179,7 +1233,8 @@ export default function Home() {
                   { key: "created_at", label: "Date and time", value: (event) => event.created_at, render: (event) => new Date(event.created_at).toLocaleString() },
                   { key: "tenant_name", label: "Organization", value: (event) => event.tenant_name ?? "Deployment", render: (event) => event.tenant_name ?? "Deployment" },
                   { key: "actor_username", label: "Account", value: (event) => event.actor_username ?? "Unauthenticated", render: (event) => event.actor_username ?? "Unauthenticated" },
-                  { key: "action", label: "Activity", value: (event) => event.action, render: (event) => event.action },
+                  { key: "action", label: "Activity", value: (event) => auditActivityLabel(event), render: (event) => <span><strong>{auditActivityLabel(event)}</strong>{auditDetailsLabel(event.details) && <small className="audit-event-details">{auditDetailsLabel(event.details)}</small>}</span> },
+                  { key: "target", label: "Target", value: (event) => `${event.resource_type} ${event.resource_id ?? ""}`, render: (event) => <span>{event.resource_type}{event.resource_id ? <small className="audit-event-details"><code>{event.resource_id}</code></small> : null}</span> },
                   { key: "path", label: "Page or endpoint", value: (event) => event.path ?? event.resource_id ?? event.resource_type, render: (event) => <code>{event.method ? `${event.method} ` : ""}{event.path ?? event.resource_id ?? event.resource_type}</code> },
                   { key: "result", label: "Result", value: (event) => `${event.status_code ?? ""} ${event.outcome}`, render: (event) => <span title={event.reason ?? undefined}>{event.status_code ? `${event.status_code} · ` : ""}{event.outcome}</span> },
                   { key: "client_ip", label: "IP address", value: (event) => event.client_ip, render: (event) => event.client_ip ?? "—" },

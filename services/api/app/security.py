@@ -11,9 +11,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from app.audit import add_audit_event
 from app.config import get_settings
 from app.models import (
-    AuditEvent,
     AuthSession,
     LoginThrottle,
     Permission,
@@ -318,15 +318,14 @@ def require_permission(
     db: Session, user_id: UUID, permission_code: str, tenant_id: UUID | None = None
 ) -> None:
     if not user_has_permission(db, user_id, permission_code, tenant_id):
-        db.add(
-            AuditEvent(
-                actor_user_id=user_id,
-                tenant_id=tenant_id,
-                action="authorization_denied",
-                resource_type="permission",
-                resource_id=permission_code,
-                outcome="failure",
-            )
+        add_audit_event(
+            db,
+            "authorization_denied",
+            "permission",
+            actor_user_id=user_id,
+            tenant_id=tenant_id,
+            resource_id=permission_code,
+            outcome="failure",
         )
         db.commit()
         raise HTTPException(status_code=403, detail="Insufficient permissions")
