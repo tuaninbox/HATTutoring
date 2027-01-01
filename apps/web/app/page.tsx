@@ -65,10 +65,13 @@ const TIMEZONES = [
 
 async function readError(response: Response): Promise<string> {
   try {
-    const body = (await response.json()) as ApiError;
+    const raw = await response.text();
+    if (!raw) return `Request failed (${response.status}).`;
+    let body: ApiError;
+    try { body = JSON.parse(raw) as ApiError; } catch { return raw; }
     return body.error?.message ?? body.detail ?? "The request could not be completed.";
   } catch {
-    return "The request could not be completed.";
+    return `Request failed (${response.status}).`;
   }
 }
 
@@ -197,7 +200,9 @@ export default function Home() {
         const current = await getCurrentUser();
         if (!active) return;
         const requestedSection = new URLSearchParams(window.location.search).get("section") as Section | null;
-        if (requestedSection && ["overview", "accounts", "administration", "settings"].includes(requestedSection)) setSection(requestedSection);
+        if (requestedSection && ["overview", "accounts", "administration", "settings"].includes(requestedSection)) {
+          setSection(requestedSection === "administration" && !current?.platform_roles.includes("admin") ? "overview" : requestedSection);
+        }
         setUser(current);
         setEmailDraft(current?.email ?? "");
         setProfileFirstName(current?.first_name ?? "");
@@ -706,7 +711,7 @@ export default function Home() {
           <nav className="section-nav" aria-label="Account sections">
             <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
             <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>
-            <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Organizations</button>
+            {isAdmin && <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Organizations</button>}
           </nav>
         )}
         {user && (
@@ -812,10 +817,9 @@ export default function Home() {
             </div>
           </section>
 
-          {!isAdmin && section === "administration" && <section className="panel"><h2>Organizations</h2><p className="muted">No organization management actions are available for your role. Your authorized organizations are listed in Overview.</p></section>}
-
           {canManageAccounts && (
             <section className="panel" hidden={section !== "accounts"}>
+              {!tenantCreateOpen && <>
               <div className="section-heading"><div><h2>Accounts</h2></div></div>
               <p className="muted form-intro">
                 {isAdmin ? "View all deployment accounts or choose one organization to narrow the list." : selectedTenantRoles.includes("operator") ? "You can manage accounts in your assigned organization." : "You can manage Parent and Student accounts in your assigned organization."}
@@ -832,34 +836,50 @@ export default function Home() {
                   <button type="button" className="button" onClick={() => setTenantCreateOpen((open) => !open)}>{tenantCreateOpen ? "Close new account" : "New account"}</button>
                 )}
               </div>
+              </>}
               {isAdmin && tenantCreateOpen && (
                 <form className="form-grid admin-form account-create-form" onSubmit={handleProvision}>
+                  <div className="account-create-header"><h2>New account</h2><button type="button" className="button button-quiet button-small" onClick={() => setTenantCreateOpen(false)}>Close</button></div>
+                  <div className="account-create-columns">
+                    <div className="account-create-left">
                   <label>Username<input required minLength={3} maxLength={80} value={newUsername} onChange={(event) => setNewUsername(event.target.value)} /></label>
                   <label>First name<input required maxLength={80} value={newFirstName} onChange={(event) => setNewFirstName(event.target.value)} /></label>
                   <label>Last name<input required maxLength={80} value={newLastName} onChange={(event) => setNewLastName(event.target.value)} /></label>
+                  <label>Organization<select value={tenantId} onChange={(event) => { setTenantId(event.target.value); if (!event.target.value) setTenantRoles([]); }}><option value="">No organization</option>{tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}</select></label>
+                    </div>
+                    <div className="account-create-right">
                   <label>Email <span className="optional">optional</span><input type="email" maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label>
                   <label>Initial password<input required type="password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
                   <label>Confirm initial password<input required type="password" minLength={12} maxLength={128} value={newPasswordConfirm} onChange={(event) => setNewPasswordConfirm(event.target.value)} /></label>
-                  <label>Organization<select value={tenantId} onChange={(event) => { setTenantId(event.target.value); if (!event.target.value) setTenantRoles([]); }}><option value="">No organization</option>{tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}</select></label>
                   <fieldset className="role-fieldset" disabled={!tenantId}><legend>Organization role</legend>{(["operator", "teacher", "parent"] as const).map((role) => <label className="check-label" key={role}><input type="radio" name="new-account-role" checked={tenantRoles[0] === role} onChange={() => setTenantRoles([role])} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}</fieldset>
+                    </div>
+                  </div>
                   <div className="form-actions"><button type="submit" className="button" disabled={busy}>{busy ? "Working…" : "Create account"}</button></div>
                 </form>
               )}
               {!isAdmin && tenantCreateOpen && membershipTenantId && (
                 <form className="form-grid admin-form account-create-form" onSubmit={handleCreateTenantAccount}>
+                  <div className="account-create-header"><h2>New account</h2><button type="button" className="button button-quiet button-small" onClick={() => setTenantCreateOpen(false)}>Close</button></div>
+                  <div className="account-create-columns">
+                    <div className="account-create-left">
                   <label>Username<input required minLength={3} maxLength={80} value={tenantNewUsername} onChange={(event) => setTenantNewUsername(event.target.value)} /></label>
                   <label>First name<input required maxLength={80} value={tenantNewFirstName} onChange={(event) => setTenantNewFirstName(event.target.value)} /></label>
                   <label>Last name<input required maxLength={80} value={tenantNewLastName} onChange={(event) => setTenantNewLastName(event.target.value)} /></label>
+                  <div className="account-readonly-field"><span>Organization</span><strong>{tenants.find((tenant) => tenant.id === membershipTenantId)?.name ?? "Organization"}</strong></div>
+                    </div>
+                    <div className="account-create-right">
                   <label>Email <span className="optional">optional</span><input type="email" maxLength={254} value={tenantNewEmail} onChange={(event) => setTenantNewEmail(event.target.value)} /></label>
                   <label>Initial password<input required type="password" minLength={12} maxLength={128} value={tenantNewPassword} onChange={(event) => setTenantNewPassword(event.target.value)} /></label>
                   <label>Confirm initial password<input required type="password" minLength={12} maxLength={128} value={tenantNewPasswordConfirm} onChange={(event) => setTenantNewPasswordConfirm(event.target.value)} /></label>
                   <fieldset className="role-fieldset"><legend>Account role</legend>
                     {(selectedTenantRoles.includes("operator") ? ["teacher", "parent"] : ["parent"]).map((role) => <label className="check-label" key={role}><input type="radio" name="tenant-new-account-role" checked={tenantNewRoles[0] === role} onChange={() => setTenantNewRoles([role])} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}
                   </fieldset>
+                    </div>
+                  </div>
                   <div className="form-actions"><button type="submit" className="button" disabled={busy || !tenantNewRoles.length}>{busy ? "Working…" : "Create account"}</button></div>
                 </form>
               )}
-              {membershipTenantId && (
+              {!tenantCreateOpen && membershipTenantId && (
                 <div className="account-filters">
                   <label>Search accounts
                     <input placeholder="Search all account fields" value={accountSearch} onChange={(event) => { setAccountSearch(event.target.value); setAccountOffset(0); }} />
@@ -877,7 +897,7 @@ export default function Home() {
                   </label>
                 </div>
               )}
-              {membershipTenantId && membershipTenantId !== "all" && !accountTable ? <p className="empty">Loading accounts…</p> : visibleAccountTotal === 0 ? (
+              {!tenantCreateOpen && (membershipTenantId && membershipTenantId !== "all" && !accountTable ? <p className="empty">Loading accounts…</p> : visibleAccountTotal === 0 ? (
                 <p className="empty">No accounts match these filters.</p>
               ) : membershipTenantId && (membershipTenantId === "all" || accountTable) && (
                 <>
@@ -906,7 +926,7 @@ export default function Home() {
                   </div>
                   <div className="pagination-bar"><span>{visibleAccountTotal} accounts</span><div><button type="button" className="button button-quiet button-small" disabled={accountOffset === 0} onClick={() => setAccountOffset((offset) => Math.max(0, offset - 20))}>Previous</button><span>Page {Math.floor(accountOffset / 20) + 1} of {Math.max(1, Math.ceil(visibleAccountTotal / 20))}</span><button type="button" className="button button-quiet button-small" disabled={accountOffset + 20 >= visibleAccountTotal} onClick={() => setAccountOffset((offset) => offset + 20)}>Next</button></div></div>
                 </>
-              )}
+              ))}
             </section>
           )}
 

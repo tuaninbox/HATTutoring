@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
@@ -19,6 +19,7 @@ from app.db import get_db
 from app.models import (
     AccountArchive,
     AuthSession,
+    ExternalIdentity,
     ParentStudentLink,
     Permission,
     PlatformRoleGrant,
@@ -1727,8 +1728,23 @@ def permanently_delete_archived_user(db: Session, user_id: UUID, actor_user_id: 
     archive.purged_at = utcnow()
     add_audit_event(db, "account_archive_purged", "account_archive", actor_user_id=actor_user_id, resource_id=archive.id)
     add_audit_event(db, "account_permanently_deleted", "user", actor_user_id=actor_user_id, resource_id=user.id)
+    membership_ids = select(TenantMembership.id).where(TenantMembership.user_id == user_id)
+    student_profile_ids = select(StudentProfile.id).where(StudentProfile.user_id == user_id)
+    db.execute(delete(ParentStudentLink).where(or_(
+        ParentStudentLink.parent_membership_id.in_(membership_ids),
+        ParentStudentLink.student_id.in_(student_profile_ids),
+        ParentStudentLink.consent_actor_user_id == user_id,
+    )))
+    db.execute(delete(StudentProfile).where(StudentProfile.user_id == user_id))
+    db.execute(delete(TenantMembership).where(TenantMembership.user_id == user_id))
+    db.execute(delete(ExternalIdentity).where(ExternalIdentity.user_id == user_id))
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
     db.delete(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="The account still has related records that prevent deletion") from exc
     return Response(status_code=204)
 
 
