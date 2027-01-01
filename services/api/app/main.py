@@ -923,10 +923,10 @@ def list_tenant_accounts(
     if tenant is None or not tenant.is_active:
         raise HTTPException(status_code=404, detail="Tenant not found")
     is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
-    is_operator = user_has_tenant_permission(
+    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    is_operator = "operator" in actor_roles and user_has_tenant_permission(
         db, auth.user.id, tenant_uuid, "manage_account_tenant"
     )
-    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
     is_teacher = "teacher" in actor_roles and user_has_tenant_permission(
         db, auth.user.id, tenant_uuid, "create_account_tenant"
     )
@@ -945,7 +945,28 @@ def list_tenant_accounts(
         .order_by(User.username_normalized)
     ).all()
     accounts: list[TenantAccountSummary] = []
-    linked_by_user = linked_account_labels(db, tenant_id=tenant_uuid)
+    assigned_student_profile_ids: set[UUID] = set()
+    if is_teacher and not (is_admin or is_operator):
+        teacher_membership_id = db.scalar(select(TenantMembership.id).where(
+            TenantMembership.tenant_id == tenant_uuid,
+            TenantMembership.user_id == auth.user.id,
+            TenantMembership.status == "active",
+        ))
+        if teacher_membership_id is not None:
+            assigned_student_profile_ids = set(db.scalars(select(TeacherStudentAssignment.student_id).where(
+                TeacherStudentAssignment.tenant_id == tenant_uuid,
+                TeacherStudentAssignment.teacher_membership_id == teacher_membership_id,
+                TeacherStudentAssignment.is_active.is_(True),
+            )).all())
+    visible_student_user_ids = None
+    if is_teacher and not (is_admin or is_operator):
+        visible_student_user_ids = set(db.scalars(select(StudentProfile.user_id).where(
+            StudentProfile.tenant_id == tenant_uuid,
+            StudentProfile.id.in_(assigned_student_profile_ids),
+        )).all())
+    linked_by_user = linked_account_labels(
+        db, tenant_id=tenant_uuid, student_user_ids=visible_student_user_ids
+    )
     for membership, target in rows:
         role_codes = get_tenant_role_codes(db, target.id, tenant_uuid)
         if is_teacher and not (is_admin or is_operator) and (
@@ -954,6 +975,13 @@ def list_tenant_accounts(
             or role_codes.intersection({"operator", "teacher"})
         ):
             continue
+        if is_teacher and not (is_admin or is_operator) and "student" in role_codes:
+            student_profile_id = db.scalar(select(StudentProfile.id).where(
+                StudentProfile.tenant_id == tenant_uuid,
+                StudentProfile.user_id == target.id,
+            ))
+            if student_profile_id not in assigned_student_profile_ids:
+                continue
         accounts.append(
             TenantAccountSummary(
                 user_id=target.id,
@@ -997,10 +1025,10 @@ def tenant_account_table(
     if account_status in {"archived", "all"}:
         tenant_uuid = parse_tenant_id(tenant_id)
         is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
-        is_operator = user_has_tenant_permission(
+        actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+        is_operator = "operator" in actor_roles and user_has_tenant_permission(
             db, auth.user.id, tenant_uuid, "manage_account_tenant"
         )
-        actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
         is_teacher = "teacher" in actor_roles and user_has_tenant_permission(
             db, auth.user.id, tenant_uuid, "create_account_tenant"
         )
@@ -1015,13 +1043,33 @@ def tenant_account_table(
             .order_by(User.username_normalized)
         ).all()
         archived_accounts: list[TenantAccountSummary] = []
-        linked_by_user = linked_account_labels(db, tenant_id=tenant_uuid)
+        visible_student_user_ids = None
+        if is_teacher and not (is_admin or is_operator):
+            teacher_membership_id = db.scalar(select(TenantMembership.id).where(
+                TenantMembership.tenant_id == tenant_uuid,
+                TenantMembership.user_id == auth.user.id,
+                TenantMembership.status == "active",
+            ))
+            assigned_profiles = select(TeacherStudentAssignment.student_id).where(
+                TeacherStudentAssignment.tenant_id == tenant_uuid,
+                TeacherStudentAssignment.teacher_membership_id == teacher_membership_id,
+                TeacherStudentAssignment.is_active.is_(True),
+            )
+            visible_student_user_ids = set(db.scalars(select(StudentProfile.user_id).where(
+                StudentProfile.tenant_id == tenant_uuid,
+                StudentProfile.id.in_(assigned_profiles),
+            )).all())
+        linked_by_user = linked_account_labels(
+            db, tenant_id=tenant_uuid, student_user_ids=visible_student_user_ids
+        )
         for membership, target in archived_rows:
             target_roles = get_tenant_role_codes(db, target.id, tenant_uuid)
             if is_teacher and not (is_admin or is_operator) and (
                 not target_roles.intersection({"parent", "student"})
                 or target_roles.intersection({"operator", "teacher"})
             ):
+                continue
+            if is_teacher and not (is_admin or is_operator) and "student" in target_roles and target.id not in (visible_student_user_ids or set()):
                 continue
             archived_accounts.append(
                 TenantAccountSummary(
@@ -1196,10 +1244,10 @@ def update_tenant_account(
     if tenant is None or not tenant.is_active:
         raise HTTPException(status_code=404, detail="Tenant not found")
     is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
-    is_operator = user_has_tenant_permission(
+    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    is_operator = "operator" in actor_roles and user_has_tenant_permission(
         db, auth.user.id, tenant_uuid, "manage_account_tenant"
     )
-    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
     is_teacher = "teacher" in actor_roles and user_has_tenant_permission(
         db, auth.user.id, tenant_uuid, "create_account_tenant"
     )
@@ -1449,8 +1497,14 @@ def list_parent_guardian_links(
 ) -> list[dict[str, str]]:
     tenant_uuid = parse_tenant_id(tenant_id)
     is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
-    is_operator = user_has_tenant_permission(db, auth.user.id, tenant_uuid, "manage_account_tenant")
-    if not (is_admin or is_operator):
+    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    is_operator = "operator" in actor_roles and user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "manage_account_tenant"
+    )
+    is_teacher = "teacher" in actor_roles and user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "create_account_tenant"
+    )
+    if not (is_admin or is_operator or is_teacher):
         deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "guardian_link_not_permitted")
     parent_membership = db.scalar(select(TenantMembership).where(
         TenantMembership.tenant_id == tenant_uuid,
@@ -1470,6 +1524,23 @@ def list_parent_guardian_links(
         )
         .order_by(User.username_normalized)
     ).all()
+    if is_teacher and not (is_admin or is_operator):
+        teacher_membership_id = db.scalar(select(TenantMembership.id).where(
+            TenantMembership.tenant_id == tenant_uuid,
+            TenantMembership.user_id == auth.user.id,
+            TenantMembership.status == "active",
+        ))
+        assigned_ids = set(db.scalars(select(TeacherStudentAssignment.student_id).where(
+            TeacherStudentAssignment.tenant_id == tenant_uuid,
+            TeacherStudentAssignment.teacher_membership_id == teacher_membership_id,
+            TeacherStudentAssignment.is_active.is_(True),
+        )).all()) if teacher_membership_id is not None else set()
+        rows = [(link, student) for link, student in rows if db.scalar(
+            select(StudentProfile.id).where(
+                StudentProfile.tenant_id == tenant_uuid,
+                StudentProfile.user_id == student.id,
+            )
+        ) in assigned_ids]
     return [{"link_id": str(link.id), "user_id": str(student.id), "username": student.username} for link, student in rows]
 
 
@@ -1484,7 +1555,10 @@ def unlink_parent_and_student(
     tenant_uuid = parse_tenant_id(tenant_id)
     require_csrf(request, db, auth)
     is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
-    is_operator = user_has_tenant_permission(db, auth.user.id, tenant_uuid, "manage_account_tenant")
+    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    is_operator = "operator" in actor_roles and user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "manage_account_tenant"
+    )
     if not (is_admin or is_operator):
         deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "guardian_link_not_permitted")
     link = db.scalar(select(ParentStudentLink).where(
@@ -1514,10 +1588,14 @@ def link_parent_and_student(
     tenant_uuid = parse_tenant_id(tenant_id)
     require_csrf(request, db, auth)
     is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
-    is_operator = user_has_tenant_permission(
+    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    is_operator = "operator" in actor_roles and user_has_tenant_permission(
         db, auth.user.id, tenant_uuid, "manage_account_tenant"
     )
-    if not (is_admin or is_operator):
+    is_teacher = "teacher" in actor_roles and user_has_tenant_permission(
+        db, auth.user.id, tenant_uuid, "create_account_tenant"
+    )
+    if not (is_admin or is_operator or is_teacher):
         deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "guardian_link_not_permitted")
     if not payload.guardian_verification_attested:
         raise HTTPException(
@@ -1574,6 +1652,21 @@ def link_parent_and_student(
         db.add(student_profile)
         db.flush()
 
+    if is_teacher and not (is_admin or is_operator):
+        teacher_membership_id = db.scalar(select(TenantMembership.id).where(
+            TenantMembership.tenant_id == tenant_uuid,
+            TenantMembership.user_id == auth.user.id,
+            TenantMembership.status == "active",
+        ))
+        is_assigned = teacher_membership_id is not None and db.scalar(select(TeacherStudentAssignment.id).where(
+            TeacherStudentAssignment.tenant_id == tenant_uuid,
+            TeacherStudentAssignment.teacher_membership_id == teacher_membership_id,
+            TeacherStudentAssignment.student_id == student_profile.id,
+            TeacherStudentAssignment.is_active.is_(True),
+        )) is not None
+        if not is_assigned:
+            deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "teacher_guardian_link_student_scope_denied")
+
     existing_link = db.scalar(
         select(ParentStudentLink).where(
             ParentStudentLink.tenant_id == tenant_uuid,
@@ -1625,10 +1718,15 @@ def provision_linked_student(
     tenant_uuid = parse_tenant_id(tenant_id)
     require_csrf(request, db, auth)
     is_admin = user_has_platform_permission(db, auth.user.id, "create_account_all")
-    is_operator = user_has_tenant_permission(
+    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    is_operator = "operator" in actor_roles and (
+        user_has_tenant_permission(db, auth.user.id, tenant_uuid, "create_account_tenant")
+        or user_has_tenant_permission(db, auth.user.id, tenant_uuid, "manage_account_tenant")
+    )
+    is_teacher = "teacher" in actor_roles and user_has_tenant_permission(
         db, auth.user.id, tenant_uuid, "create_account_tenant"
-    ) or user_has_tenant_permission(db, auth.user.id, tenant_uuid, "manage_account_tenant")
-    if not (is_admin or is_operator):
+    )
+    if not (is_admin or is_operator or is_teacher):
         deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "student_provision_not_permitted")
     if not payload.guardian_verification_attested:
         raise HTTPException(
@@ -1680,6 +1778,20 @@ def provision_linked_student(
         )
         db.add(profile)
         db.flush()
+        if is_teacher and not (is_admin or is_operator):
+            teacher_membership = db.scalar(select(TenantMembership).where(
+                TenantMembership.tenant_id == tenant_uuid,
+                TenantMembership.user_id == auth.user.id,
+                TenantMembership.status == "active",
+            ))
+            if teacher_membership is None:
+                deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "teacher_membership_not_found")
+            db.add(TeacherStudentAssignment(
+                tenant_id=tenant_uuid,
+                teacher_membership_id=teacher_membership.id,
+                student_id=profile.id,
+                is_active=True,
+            ))
         student_role = db.scalar(
             select(Role).where(Role.scope == "tenant", Role.code == "student")
         )
@@ -1715,6 +1827,15 @@ def provision_linked_student(
             tenant_id=tenant_uuid,
             resource_id=student.id,
         )
+        if is_teacher and not (is_admin or is_operator):
+            add_audit_event(
+                db,
+                "teacher_student_assignment_created",
+                "teacher_student_assignment",
+                actor_user_id=auth.user.id,
+                tenant_id=tenant_uuid,
+                resource_id=profile.id,
+            )
         add_audit_event(
             db,
             "guardian_student_link_created",
@@ -2356,6 +2477,7 @@ def revoke_user_sessions(
 def linked_account_labels(
     db: Session,
     tenant_id: UUID | None = None,
+    student_user_ids: set[UUID] | None = None,
 ) -> dict[UUID, list[str]]:
     parent_user = aliased(User)
     student_user = aliased(User)
@@ -2389,6 +2511,8 @@ def linked_account_labels(
     )
     if tenant_id is not None:
         query = query.where(ParentStudentLink.tenant_id == tenant_id)
+    if student_user_ids is not None:
+        query = query.where(student_user.id.in_(student_user_ids))
     rows = db.execute(query).all()
     names_by_account: dict[UUID, dict[str, set[str]]] = {}
     for parent_id, parent_username, parent_first, parent_last, student_id, student_username, student_first, student_last in rows:

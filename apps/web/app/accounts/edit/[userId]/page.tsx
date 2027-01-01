@@ -74,6 +74,7 @@ export default function EditAccountPage() {
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
   const tenantRoles = user?.memberships.find((membership) => membership.tenant_id === tenantId)?.roles ?? [];
   const isOperator = tenantRoles.includes("operator");
+  const isTeacher = tenantRoles.includes("teacher");
   const canManageAccounts = isAdmin || user?.memberships.some((membership) => membership.roles.includes("operator") || membership.roles.includes("teacher")) === true;
   const canEditUsername = isAdmin || isOperator || (tenantRoles.includes("teacher") && account?.user_id !== user?.user_id);
   const canEditCredentials = isAdmin || isOperator;
@@ -87,7 +88,8 @@ export default function EditAccountPage() {
   const canEditNameField = Boolean(account?.is_active && (isTenantAccount ? canEditUsername : isAdmin));
   const canEditYearLevel = Boolean(isTenantAccount && isStudentAccount && account?.is_active && (isAdmin || isOperator || tenantRoles.includes("teacher")));
   const canManageContentPermissions = Boolean(isTenantAccount && (isParentAccount || isStudentAccount) && account?.is_active && (isAdmin || isOperator || tenantRoles.includes("teacher")));
-  const canLinkStudent = Boolean(isTenantAccount && tenantAccount?.role_codes.includes("parent") && (isAdmin || isOperator));
+  const canLinkStudent = Boolean(isTenantAccount && tenantAccount?.role_codes.includes("parent") && (isAdmin || isOperator || isTeacher));
+  const canUnlinkStudent = Boolean(isTenantAccount && tenantAccount?.role_codes.includes("parent") && (isAdmin || isOperator));
   const studentCandidates = tenantAccounts.filter((item) =>
     item.user_id !== userId && item.role_codes.includes("student") && !linkedStudentAccounts.some((linked) => linked.user_id === item.user_id)
   );
@@ -135,7 +137,7 @@ export default function EditAccountPage() {
         setYearLevel("year_level" in target && target.year_level !== null ? String(target.year_level) : "");
         setCopyContentAllowed("copy_content_allowed" in target ? target.copy_content_allowed : false);
         setExercisePdfExportAllowed("exercise_pdf_export_allowed" in target ? target.exercise_pdf_export_allowed : false);
-        if (queryTenantId && "role_codes" in target && target.role_codes.includes("parent") && (current.platform_roles.includes("admin") || current.memberships.some((membership) => membership.tenant_id === queryTenantId && membership.roles.includes("operator")))) {
+        if (queryTenantId && "role_codes" in target && target.role_codes.includes("parent") && (current.platform_roles.includes("admin") || current.memberships.some((membership) => membership.tenant_id === queryTenantId && membership.roles.some((role) => role === "operator" || role === "teacher")))) {
           const linksResponse = await fetch(`/api/v1/tenants/${queryTenantId}/accounts/${userId}/guardian-links`, { cache: "no-store" });
           if (linksResponse.ok) setLinkedStudentAccounts(await linksResponse.json() as LinkedStudentAccount[]);
         }
@@ -304,23 +306,22 @@ export default function EditAccountPage() {
               {globalAccount && <div><dt>Organization</dt><dd>{globalAccount.memberships.map((membership) => membership.tenant_name).join(", ") || "No membership in organization"}</dd></div>}
               <div><dt>Role</dt><dd>{tenantAccount ? tenantAccount.role_codes.join(", ") || "No role" : globalAccount ? [...globalAccount.platform_roles, ...globalAccount.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role" : "No role"}</dd></div>
               {isStudentAccount && <div><dt>Guardian</dt><dd>{linkedParents.length ? linkedParents.join(", ") : "No linked guardian"}</dd></div>}
-              {isStudentAccount && <div><dt>Year level</dt><dd>{yearLevel ? `Year ${yearLevel}` : "Not set"}</dd></div>}
             </dl>
             {canEditCredentials && <p className="scope-note">Administrators and Operators may update the email address and set a new password for accounts in their authorized scope.</p>}
             {!canEditCredentials && <p className="scope-note">Email and password changes are restricted to the account holder in Settings.</p>}
             <div className="account-edit-columns">
               <div className="account-edit-left">
-                {canEditYearLevel && <label>Year level<select value={yearLevel} onChange={(event) => setYearLevel(event.target.value)} required><option value="">Choose year level</option>{Array.from({ length: 12 }, (_, index) => index + 1).map((level) => <option value={level} key={level}>Year {level}</option>)}</select></label>}
                 {canManageContentPermissions && <section className="linked-account-section"><h3>Learning content permissions</h3><p className="muted">These controls are managed by staff and are not shown in Parent or Student Settings.</p><label className="check-label"><input type="checkbox" checked={copyContentAllowed} onChange={(event) => setCopyContentAllowed(event.target.checked)} /><span>Allow copying learning content</span></label><label className="check-label"><input type="checkbox" checked={exercisePdfExportAllowed} onChange={(event) => setExercisePdfExportAllowed(event.target.checked)} /><span>Allow exporting exercises to PDF</span></label></section>}
                 {canEditNameField ? <label>Username<input required minLength={3} maxLength={80} value={username} onChange={(event) => setUsername(event.target.value)} /></label> : <div className="account-readonly-field"><span>Username</span><strong>{account.username}</strong></div>}
                 {canEditNameField ? <>
                   <label>First name<input required maxLength={80} value={firstName} onChange={(event) => setFirstName(event.target.value)} /></label>
                   <label>Last name<input required maxLength={80} value={lastName} onChange={(event) => setLastName(event.target.value)} /></label>
                 </> : <><div className="account-readonly-field"><span>First name</span><strong>{account.first_name}</strong></div><div className="account-readonly-field"><span>Last name</span><strong>{account.last_name}</strong></div></>}
+                {canEditYearLevel && <label>Year level<select value={yearLevel} onChange={(event) => setYearLevel(event.target.value)} required><option value="">Choose year level</option>{Array.from({ length: 12 }, (_, index) => index + 1).map((level) => <option value={level} key={level}>Year {level}</option>)}</select></label>}
                 {isParentAccount && <section className="linked-account-section">
                   <h3 className="linked-students-heading">Linked students</h3>
                   {canLinkStudent
-                    ? linkedStudentAccounts.length ? <ul className="admin-list">{linkedStudentAccounts.map((linked) => <li key={linked.link_id}><div><strong>{linked.username}</strong></div><button type="button" className="button button-quiet button-small" disabled={busy} onClick={() => void unlinkStudent(linked)}>Unlink</button></li>)}</ul> : <p className="muted">No linked students.</p>
+                    ? linkedStudentAccounts.length ? <ul className="admin-list">{linkedStudentAccounts.map((linked) => <li key={linked.link_id}><div><strong>{linked.username}</strong></div>{canUnlinkStudent && <button type="button" className="button button-quiet button-small" disabled={busy} onClick={() => void unlinkStudent(linked)}>Unlink</button>}</li>)}</ul> : <p className="muted">No linked students.</p>
                     : linkedStudents.length ? <p>{linkedStudents.join(", ")}</p> : <p className="muted">No linked students.</p>}
                   {canLinkStudent && studentCandidates.length > 0 && <div className="form-grid">
                     <label>Student account<select required value={studentUserId} onChange={(event) => setStudentUserId(event.target.value)}><option value="">Choose student account</option>{studentCandidates.map((candidate) => <option key={candidate.user_id} value={candidate.user_id}>{candidate.username}{candidate.role_codes.includes("student") ? " · Student" : " · not yet a Student"}</option>)}</select></label>
@@ -337,7 +338,7 @@ export default function EditAccountPage() {
                 </div>}
               </div>
             </div>
-            {!isAdmin && !isOperator && tenantAccount && <p className="scope-note">Teachers can manage Parent and Student accounts only. Guardian linking is available to authorized administrators and operators.</p>}
+            {!isAdmin && !isOperator && tenantAccount && <p className="scope-note">Teachers can create Parent and Student accounts and link an assigned Student to a Parent. Only authorized administrators and operators can unlink guardian relationships.</p>}
             <div className="form-actions account-create-actions"><button className="button" type="submit" disabled={busy || !account.is_active || (isTenantAccount ? !canEditUsername && !canLinkStudent : !isAdmin) || (canLinkStudent && studentUserId !== "" && !guardianAttested)}>{busy ? "Saving…" : "Save account"}</button><button type="button" className="button button-quiet" disabled={busy} onClick={() => router.push("/?section=accounts")}>Close</button></div>
           </form>
         </>

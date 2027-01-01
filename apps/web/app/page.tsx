@@ -153,6 +153,10 @@ export default function Home() {
   const [newPasswordConfirm, setNewPasswordConfirm] = useState("");
   const [tenantId, setTenantId] = useState("");
   const [tenantRoles, setTenantRoles] = useState<string[]>([]);
+  const [newStudentParentId, setNewStudentParentId] = useState("");
+  const [newStudentYearLevel, setNewStudentYearLevel] = useState("");
+  const [newStudentConsentVersion, setNewStudentConsentVersion] = useState("guardian-consent-v1");
+  const [newStudentGuardianAttested, setNewStudentGuardianAttested] = useState(false);
   const [tenantName, setTenantName] = useState("");
   const [tenantSlug, setTenantSlug] = useState("");
   const [addTenantOpen, setAddTenantOpen] = useState(false);
@@ -164,6 +168,7 @@ export default function Home() {
   const [tenantNewPassword, setTenantNewPassword] = useState("");
   const [tenantNewPasswordConfirm, setTenantNewPasswordConfirm] = useState("");
   const [tenantNewRoles, setTenantNewRoles] = useState<string[]>([]);
+  const [tenantStudentParentId, setTenantStudentParentId] = useState("");
   const [tenantCreateOpen, setTenantCreateOpen] = useState(false);
   const [editTenantId, setEditTenantId] = useState("");
   const [editTenantName, setEditTenantName] = useState("");
@@ -667,10 +672,37 @@ export default function Home() {
       setError("The initial passwords do not match.");
       return;
     }
+    if (tenantRoles.includes("student") && (!tenantId || !newStudentParentId || !newStudentGuardianAttested)) {
+      setError("Choose an organization and Parent, then confirm the guardian verification and consent details.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
     try {
+      if (tenantRoles.includes("student")) {
+        const studentResponse = await fetch(`/api/v1/tenants/${tenantId}/students`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+          body: JSON.stringify({
+            username: newUsername, first_name: newFirstName, last_name: newLastName,
+            ...(newEmail.trim() ? { email: newEmail.trim() } : {}),
+            password: newPassword, password_confirmation: newPasswordConfirm,
+            year_level: newStudentYearLevel ? Number(newStudentYearLevel) : null,
+            parent_user_id: newStudentParentId, consent_version: newStudentConsentVersion,
+            guardian_verification_attested: newStudentGuardianAttested,
+          }),
+        });
+        if (!studentResponse.ok) throw new Error(await readError(studentResponse));
+        const student = await studentResponse.json() as { username: string };
+        setNewUsername(""); setNewFirstName(""); setNewLastName(""); setNewEmail("");
+        setNewPassword(""); setNewPasswordConfirm(""); setTenantRoles([]);
+        setNewStudentParentId(""); setNewStudentYearLevel(""); setNewStudentGuardianAttested(false);
+        setNotice(`Student account “${student.username}” created and linked to its Parent.`);
+        await reloadAdminData();
+        await reloadTenantAccounts();
+        return;
+      }
       const response = await fetch("/api/v1/admin/accounts", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
@@ -769,10 +801,36 @@ export default function Home() {
       setError("Choose an organization and at least one permitted role.");
       return;
     }
+    if (tenantNewRoles.includes("student") && (!tenantStudentParentId || !newStudentGuardianAttested)) {
+      setError("Choose a Parent and confirm the guardian verification and consent details.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
     try {
+      if (tenantNewRoles.includes("student")) {
+        const response = await fetch(`/api/v1/tenants/${membershipTenantId}/students`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+          body: JSON.stringify({
+            username: tenantNewUsername, first_name: tenantNewFirstName, last_name: tenantNewLastName,
+            email: tenantNewEmail || null, password: tenantNewPassword,
+            password_confirmation: tenantNewPasswordConfirm,
+            year_level: newStudentYearLevel ? Number(newStudentYearLevel) : null,
+            parent_user_id: tenantStudentParentId, consent_version: newStudentConsentVersion,
+            guardian_verification_attested: newStudentGuardianAttested,
+          }),
+        });
+        if (!response.ok) throw new Error(await readError(response));
+        const student = await response.json() as { username: string };
+        setTenantNewUsername(""); setTenantNewFirstName(""); setTenantNewLastName(""); setTenantNewEmail("");
+        setTenantNewPassword(""); setTenantNewPasswordConfirm(""); setTenantNewRoles([]);
+        setTenantStudentParentId(""); setNewStudentYearLevel(""); setNewStudentGuardianAttested(false);
+        setNotice(`Student account “${student.username}” created and linked to its Parent.`);
+        await reloadTenantAccounts();
+        return;
+      }
       const response = await fetch(`/api/v1/tenants/${membershipTenantId}/accounts`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
@@ -1042,13 +1100,19 @@ export default function Home() {
                   <label>Username<input required minLength={3} maxLength={80} value={newUsername} onChange={(event) => setNewUsername(event.target.value)} /></label>
                   <label>First name<input required maxLength={80} value={newFirstName} onChange={(event) => setNewFirstName(event.target.value)} /></label>
                   <label>Last name<input required maxLength={80} value={newLastName} onChange={(event) => setNewLastName(event.target.value)} /></label>
-                  <label>Organization<select value={tenantId} onChange={(event) => { setTenantId(event.target.value); if (!event.target.value) setTenantRoles([]); }}><option value="">No organization</option>{tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}</select></label>
+                  <label>Organization<select value={tenantId} onChange={(event) => { setTenantId(event.target.value); setMembershipTenantId(event.target.value); setNewStudentParentId(""); if (!event.target.value) setTenantRoles([]); }}><option value="">No organization</option>{tenants.map((tenant) => <option value={tenant.id} key={tenant.id}>{tenant.name}</option>)}</select></label>
+                  {tenantRoles.includes("student") && <>
+                    <label>Linked Parent<select required value={newStudentParentId} onChange={(event) => setNewStudentParentId(event.target.value)}><option value="">Choose a Parent account</option>{tenantAccounts.filter((candidate) => candidate.role_codes.includes("parent")).map((candidate) => <option value={candidate.user_id} key={candidate.user_id}>{candidate.username}</option>)}</select></label>
+                    <label>Student year level <span className="optional">optional</span><select value={newStudentYearLevel} onChange={(event) => setNewStudentYearLevel(event.target.value)}><option value="">Set later</option>{Array.from({ length: 12 }, (_, index) => index + 1).map((level) => <option value={level} key={level}>Year {level}</option>)}</select></label>
+                    <label>Consent version<input required maxLength={64} value={newStudentConsentVersion} onChange={(event) => setNewStudentConsentVersion(event.target.value)} /></label>
+                    <label className="check-label guardian-attestation"><input type="checkbox" checked={newStudentGuardianAttested} onChange={(event) => setNewStudentGuardianAttested(event.target.checked)} /><span>I verified the guardian contact, acceptance and relationship, and recorded consent for this version.</span></label>
+                  </>}
                     </div>
                     <div className="account-create-right">
                   <label>Email <span className="optional">optional</span><input type="email" maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label>
                   <label>Initial password<input required type="password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
                   <label>Confirm initial password<input required type="password" minLength={12} maxLength={128} value={newPasswordConfirm} onChange={(event) => setNewPasswordConfirm(event.target.value)} /></label>
-                  <fieldset className="role-fieldset" disabled={!tenantId}><legend>Organization role</legend>{(["operator", "teacher", "parent"] as const).map((role) => <label className="check-label" key={role}><input type="radio" name="new-account-role" checked={tenantRoles[0] === role} onChange={() => setTenantRoles([role])} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}</fieldset>
+                  <fieldset className="role-fieldset" disabled={!tenantId}><legend>Organization role</legend>{(["operator", "teacher", "parent", "student"] as const).map((role) => <label className="check-label" key={role}><input type="radio" name="new-account-role" checked={tenantRoles[0] === role} onChange={() => setTenantRoles([role])} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}</fieldset>
                     </div>
                   </div>
                   <div className="form-actions account-create-actions"><button type="submit" className="button" disabled={busy}>{busy ? "Working…" : "Create account"}</button><button type="button" className="button button-quiet" disabled={busy} onClick={() => setTenantCreateOpen(false)}>Close</button></div>
@@ -1069,8 +1133,14 @@ export default function Home() {
                   <label>Initial password<input required type="password" minLength={12} maxLength={128} value={tenantNewPassword} onChange={(event) => setTenantNewPassword(event.target.value)} /></label>
                   <label>Confirm initial password<input required type="password" minLength={12} maxLength={128} value={tenantNewPasswordConfirm} onChange={(event) => setTenantNewPasswordConfirm(event.target.value)} /></label>
                   <fieldset className="role-fieldset"><legend>Account role</legend>
-                    {(selectedTenantRoles.includes("operator") ? ["teacher", "parent"] : ["parent"]).map((role) => <label className="check-label" key={role}><input type="radio" name="tenant-new-account-role" checked={tenantNewRoles[0] === role} onChange={() => setTenantNewRoles([role])} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}
+                    {(selectedTenantRoles.includes("operator") ? ["teacher", "parent", "student"] : ["parent", "student"]).map((role) => <label className="check-label" key={role}><input type="radio" name="tenant-new-account-role" checked={tenantNewRoles[0] === role} onChange={() => setTenantNewRoles([role])} /><span>{role[0].toUpperCase() + role.slice(1)}</span></label>)}
                   </fieldset>
+                  {tenantNewRoles.includes("student") && <>
+                    <label>Linked Parent<select required value={tenantStudentParentId} onChange={(event) => setTenantStudentParentId(event.target.value)}><option value="">Choose a Parent account</option>{tenantAccounts.filter((candidate) => candidate.role_codes.includes("parent")).map((candidate) => <option value={candidate.user_id} key={candidate.user_id}>{candidate.username}</option>)}</select></label>
+                    <label>Student year level <span className="optional">optional</span><select value={newStudentYearLevel} onChange={(event) => setNewStudentYearLevel(event.target.value)}><option value="">Set later</option>{Array.from({ length: 12 }, (_, index) => index + 1).map((level) => <option value={level} key={level}>Year {level}</option>)}</select></label>
+                    <label>Consent version<input required maxLength={64} value={newStudentConsentVersion} onChange={(event) => setNewStudentConsentVersion(event.target.value)} /></label>
+                    <label className="check-label guardian-attestation"><input type="checkbox" checked={newStudentGuardianAttested} onChange={(event) => setNewStudentGuardianAttested(event.target.checked)} /><span>I verified the guardian contact, acceptance and relationship, and recorded consent for this version.</span></label>
+                  </>}
                     </div>
                   </div>
                   <div className="form-actions account-create-actions"><button type="submit" className="button" disabled={busy || !tenantNewRoles.length}>{busy ? "Working…" : "Create account"}</button><button type="button" className="button button-quiet" disabled={busy} onClick={() => setTenantCreateOpen(false)}>Close</button></div>
