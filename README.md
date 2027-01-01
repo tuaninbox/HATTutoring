@@ -67,7 +67,8 @@ docker compose exec -it api python -m app.recover_admin
 The command asks for the archived Admin username and a new password. It only works when
 no active platform Admin exists and an unexpired archive is still available.
 
-The Compose file is a local development topology. Before production, configure trusted
+The Compose file supports local development and the automated image deployment workflow.
+Before production, configure trusted
 proxy forwarding, provide verified-email delivery and recovery, designate tenant support
 approvers, and complete the privacy/consent review. IP-based login throttling is disabled
 unless both `TRUSTED_PROXY_CONFIGURED` and `TRUST_PROXY_CLIENT_IP` are enabled; only enable them when
@@ -111,14 +112,10 @@ certificate and private key are read from the host's `/etc/letsencrypt` director
    docker compose --profile https up --build -d
    ```
 
-   Open `https://tutor.tuan.au`. The standalone Certbot renewal needs port `80`, so stop
-   Nginx while renewing and start it again afterward:
-
-   ```sh
-   docker compose --profile https stop nginx
-   sudo certbot renew
-   docker compose --profile https start nginx
-   ```
+   Open `https://tutor.tuan.au`. To automate deployments from GitHub Actions and install
+   automatic Certbot renewal hooks for this standalone certificate, follow
+   [Automated Compose deployment](docs/deployment.md). The workflow publishes commit-tagged
+   API and web images to GHCR and deploys over SSH; it does not upload `.env` or TLS keys.
 
 ## API foundation
 

@@ -19,6 +19,7 @@ services:
       - data
 
   api:
+    image: ghcr.io/tuaninbox/hattutoring-api:${IMAGE_TAG:-local}
     build:
       context: ./services/api
     restart: unless-stopped
@@ -53,6 +54,7 @@ services:
       retries: 5
 
   web:
+    image: ghcr.io/tuaninbox/hattutoring-web:${IMAGE_TAG:-local}
     build:
       context: ./apps/web
     restart: unless-stopped

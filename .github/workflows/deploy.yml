@@ -1,0 +1,96 @@
+name: Build and deploy AI Tutor
+
+on:
+  push:
+    branches:
+      - Phase-2-Account-Provisioning
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deployment
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    if: github.ref == 'refs/heads/Phase-2-Account-Provisioning'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Set up Buildx
+        run: docker buildx create --name ai-tutor-builder --use
+
+      - name: Build and publish API image
+        run: >-
+          docker buildx build --platform linux/amd64 --push
+          --tag ghcr.io/tuaninbox/hattutoring-api:${GITHUB_SHA}
+          --file services/api/Dockerfile services/api
+
+      - name: Build and publish web image
+        run: >-
+          docker buildx build --platform linux/amd64 --push
+          --tag ghcr.io/tuaninbox/hattutoring-web:${GITHUB_SHA}
+          --file apps/web/Dockerfile apps/web
+
+  deploy-production:
+    needs: build-and-publish
+    if: github.ref == 'refs/heads/Phase-2-Account-Provisioning'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out deployment files
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Configure SSH and deploy
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_HOST:?Set DEPLOY_HOST in GitHub repository secrets}"
+          : "${DEPLOY_USER:?Set DEPLOY_USER in GitHub repository secrets}"
+          : "${DEPLOY_PATH:?Set DEPLOY_PATH in GitHub repository secrets}"
+          : "${DEPLOY_SSH_PRIVATE_KEY:?Set DEPLOY_SSH_PRIVATE_KEY in GitHub repository secrets}"
+          : "${DEPLOY_KNOWN_HOSTS:?Set DEPLOY_KNOWN_HOSTS in GitHub repository secrets}"
+          DEPLOY_PORT="${DEPLOY_PORT:-22}"
+          case "$DEPLOY_PATH" in
+            /*) ;;
+            *) echo "DEPLOY_PATH must be an absolute server path." >&2; exit 2 ;;
+          esac
+          case "$DEPLOY_PATH" in
+            *[!A-Za-z0-9_./-]*) echo "DEPLOY_PATH may contain only letters, digits, slash, dot, underscore, and hyphen." >&2; exit 2 ;;
+          esac
+
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+          SSH_TARGET="${DEPLOY_USER}@${DEPLOY_HOST}"
+
+          ssh -p "$DEPLOY_PORT" "$SSH_TARGET" "mkdir -p '$DEPLOY_PATH'"
+          scp -P "$DEPLOY_PORT" compose.yaml "$SSH_TARGET:$DEPLOY_PATH/compose.yaml"
+          scp -P "$DEPLOY_PORT" -r apps services "$SSH_TARGET:$DEPLOY_PATH/"
+          scp -P "$DEPLOY_PORT" -r deploy "$SSH_TARGET:$DEPLOY_PATH/"
+          ssh -p "$DEPLOY_PORT" "$SSH_TARGET" \
+            "sh '$DEPLOY_PATH/deploy/deploy-compose.sh' '$GITHUB_SHA'"
