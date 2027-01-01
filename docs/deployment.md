@@ -40,7 +40,7 @@ Keep `.env` on the server and set its permissions:
 chmod 600 /opt/hattutoring/.env
 ```
 
-The certificate and key must already exist at `/etc/letsencrypt/live/tutor.tuan.au/fullchain.pem` and `/etc/letsencrypt/live/tutor.tuan.au/privkey.pem`. The nginx service mounts this directory read-only. See the HTTPS certificate section below if Certbot is not configured yet.
+The certificate and key must already exist at `/etc/letsencrypt/live/tutor.tuan.au/fullchain.pem` and `/etc/letsencrypt/live/tutor.tuan.au/privkey.pem`, and the ACME webroot directory `/var/www/certbot` should exist on the host (`sudo install -d -m 0755 /var/www/certbot`). The nginx service mounts both directories read-only. See the HTTPS certificate section in `README.md` if Certbot is not configured yet.
 
 ## 2. Configure GHCR access on the server
 
@@ -110,35 +110,43 @@ To roll back containers to a previously deployed commit, pass its 40-character S
 
 Database migrations run during API startup. A container rollback cannot reverse a database migration; make and verify a database backup before deployments that change schema.
 
-## 5. Renew the existing standalone Certbot certificate automatically
+## 5. Renew the Certbot certificate automatically without stopping nginx
 
-The repository's nginx config uses the standalone HTTP-01 certificate path, so Certbot needs port 80 during renewal. Install Certbot on the Linux host using its supported Linux instructions and enable its systemd timer. The checked-in hook scripts stop nginx only when Certbot finds a certificate due for renewal, then start it again after the renewal attempt. Certbot documents that pre/post hooks run for due renewals and can be stored in its hook directories. [Certbot renewal hooks](https://eff-certbot.readthedocs.io/en/stable/using.html#renewal)
+The repository's nginx config serves `/.well-known/acme-challenge/` from `/var/www/certbot` (mounted read-only from the host), so Certbot can renew using `--webroot` while nginx stays running. Install Certbot on the Linux host using its supported Linux instructions and enable its systemd timer. The checked-in deploy hook reloads nginx only after a certificate is actually renewed. [Certbot renewal hooks](https://eff-certbot.readthedocs.io/en/stable/using.html#renewal)
 
-On the server, copy the hook scripts from the deployed directory into Certbot's hook directories:
+On the server, create the webroot directory and switch an existing standalone certificate to webroot:
 
 ```sh
-sudo install -d -m 0755 /etc/letsencrypt/renewal-hooks/pre /etc/letsencrypt/renewal-hooks/post
-sudo install -m 0755 /opt/hattutoring/deploy/certbot-pre-renew.sh /etc/letsencrypt/renewal-hooks/pre/10-hattutoring-stop-nginx
-sudo install -m 0755 /opt/hattutoring/deploy/certbot-post-renew.sh /etc/letsencrypt/renewal-hooks/post/90-hattutoring-start-nginx
+sudo install -d -m 0755 /var/www/certbot
+sudo certbot certonly --webroot -w /var/www/certbot -d tutor.tuan.au
 ```
 
-The scripts default to `/opt/hattutoring`. If the Compose directory differs, edit `deploy_dir` in both installed hook scripts to the actual directory. The Certbot service must run with permissions to control Docker. Check that the timer is active and test renewal:
+(If you previously installed the old stop/start hooks, remove them from `/etc/letsencrypt/renewal-hooks/pre/10-hattutoring-stop-nginx` and `/etc/letsencrypt/renewal-hooks/post/90-hattutoring-start-nginx`.)
+
+Copy the reload deploy hook from the deployed directory into Certbot's `deploy` hook directory:
+
+```sh
+sudo install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+sudo install -m 0755 /opt/hattutoring/deploy/certbot-deploy-reload.sh /etc/letsencrypt/renewal-hooks/deploy/10-hattutoring-reload-nginx
+```
+
+The script defaults to `/opt/hattutoring`. If the Compose directory differs, edit `deploy_dir` in the installed hook script to the actual directory. The Certbot service must run with permissions to control Docker. Check that the timer is active and test renewal:
 
 ```sh
 systemctl list-timers --all | grep -i certbot
 sudo certbot renew --dry-run
 ```
 
-Do not also run the old manual stop/renew/start sequence once these hooks are installed. Certificate renewal remains host-owned and does not depend on GitHub Actions.
+Certificate renewal remains host-owned and does not depend on GitHub Actions.
 
 ## Manual setup checklist
 
 - [ ] Linux host has Docker Engine and Compose v2.
 - [ ] Production `.env` is present only on the host and has mode `0600`.
 - [ ] Existing PostgreSQL volume is retained if this is an existing deployment.
-- [ ] TLS certificate files exist at the configured nginx paths.
+- [ ] TLS certificate files exist at the configured nginx paths and `/var/www/certbot` exists on the host.
 - [ ] Private GHCR packages have a host-side read-only pull credential, or package visibility is public.
 - [ ] Deployment SSH account, key, verified host key, and repository secrets are configured.
 - [ ] The workflow platform matches the server architecture.
 - [ ] The deployment branch is protected and the workflow is enabled.
-- [ ] Certbot's timer and pre/post renewal hooks are installed and dry-run renewal succeeds.
+- [ ] Certbot's timer and deploy reload hook are installed and dry-run renewal succeeds.

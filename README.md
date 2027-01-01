@@ -112,10 +112,11 @@ certificate and private key are read from the host's `/etc/letsencrypt` director
    docker compose --profile https up --build -d
    ```
 
-   Open `https://tutor.tuan.au`. To automate deployments from GitHub Actions and install
-   automatic Certbot renewal hooks for this standalone certificate, follow
-   [Automated Compose deployment](docs/deployment.md). The workflow publishes commit-tagged
-   API and web images to GHCR and deploys over SSH; it does not upload `.env` or TLS keys.
+   Open `https://tutor.tuan.au`. To automate deployments from GitHub Actions and switch
+   renewals to zero-downtime Certbot `--webroot` mode (so Nginx reloads instead of stopping),
+   follow [Automated Compose deployment](docs/deployment.md). The workflow publishes
+   commit-tagged API and web images to GHCR and deploys over SSH; it does not upload `.env`
+   or TLS keys.
 
 ## API foundation
 
