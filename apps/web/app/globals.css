@@ -161,11 +161,16 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .account-archive-row { margin-top: 4px; }
 .optional { color: var(--muted); font-size: 14px; font-weight: 400; margin-left: 3px; }
 .form-actions { grid-column: 1 / -1; padding-top: 3px; }
-.feedback { position: fixed; z-index: 30; top: 12px; left: 50%; display: flex; align-items: center; gap: 16px; width: max-content; max-width: min(560px, calc(100vw - 32px)); margin: 0; transform: translateX(-50%); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 12px 17px; background: white; box-shadow: 0 12px 35px rgba(24, 43, 39, .17); font-size: 16px; }
+.feedback { position: fixed; z-index: 100; top: 16px; left: 50%; display: flex; align-items: center; gap: 13px; width: max-content; min-width: min(320px, calc(100vw - 32px)); max-width: min(600px, calc(100vw - 32px)); margin: 0; transform: translateX(-50%); border: 1px solid var(--line); border-left-width: 5px; border-radius: 13px; padding: 14px 15px; background: white; box-shadow: 0 16px 44px rgba(24, 43, 39, .24), 0 0 0 3px rgba(255, 255, 255, .8); font-size: 16px; }
+.feedback-content { display: grid; gap: 3px; min-width: 0; line-height: 1.4; }
+.feedback-content strong { font-size: 14px; letter-spacing: .02em; text-transform: uppercase; }
+.feedback-icon { flex: 0 0 auto; display: grid; width: 30px; height: 30px; place-items: center; border-radius: 50%; font-size: 19px; font-weight: 800; }
 .feedback-dismiss { flex: 0 0 auto; display: grid; width: 26px; height: 26px; place-items: center; border: 0; border-radius: 7px; color: var(--muted); background: transparent; font-size: 21px; line-height: 1; cursor: pointer; }
 .feedback-dismiss:hover { color: var(--ink); background: #f0f4f1; }
-.feedback-error { border-color: #efc2bd; color: #9f2f24; }
-.feedback-success { color: var(--green-dark); }
+.feedback-error { border-color: #bb4136; color: #78221b; background: #fff2f0; }
+.feedback-error .feedback-icon { color: white; background: #b33429; }
+.feedback-success { border-color: var(--green); color: #174e39; background: #effaf3; }
+.feedback-success .feedback-icon { color: white; background: var(--green); }
 .dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px; background: rgba(13, 27, 22, .48); backdrop-filter: blur(4px); }
 .confirm-dialog { width: min(440px, 100%); padding: 26px; border: 1px solid rgba(255,255,255,.65); border-radius: 18px; background: #fff; box-shadow: 0 24px 70px rgba(12, 29, 22, .24); animation: confirm-dialog-in .16s ease-out; }
 .confirm-dialog-mark { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 13px; color: var(--green-dark); background: #e9f4ed; font-size: 22px; font-weight: 800; }

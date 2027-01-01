@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FeedbackToast } from "./FeedbackToast";
 
@@ -58,11 +58,37 @@ function AccountEditLink({ userId, username, tenantId }: { userId: string; usern
   return <a className="table-icon-link" aria-label={`Edit ${username}`} title={`Edit ${username}`} href={`/accounts/edit/${userId}${tenantId === "all" ? "" : `?tenant_id=${tenantId}`}`}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m12.8 3.2 4 4M4 16l2.7-.5L16 6.2a1.4 1.4 0 0 0-2-2l-9.3 9.3L4 16Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg></a>;
 }
 
-const TIMEZONES = [
+const FALLBACK_TIMEZONES = [
   "UTC", "Australia/Perth", "Australia/Adelaide", "Australia/Brisbane", "Australia/Melbourne",
   "Australia/Sydney", "Pacific/Auckland", "Asia/Singapore", "Asia/Kuala_Lumpur", "Asia/Jakarta",
-  "Asia/Tokyo", "Europe/London", "Europe/Paris", "America/Los_Angeles", "America/New_York"
+  "Asia/Tokyo", "Asia/Seoul", "Asia/Shanghai", "Asia/Hong_Kong", "Asia/Kolkata", "Asia/Dubai",
+  "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Rome", "Europe/Moscow",
+  "Africa/Cairo", "Africa/Johannesburg", "America/St_Johns", "America/Halifax", "America/New_York",
+  "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu",
+  "America/Sao_Paulo", "America/Argentina/Buenos_Aires", "Pacific/Fiji"
 ];
+
+function getTimezoneOptions(selectedTimezone: string): string[] {
+  const supported = typeof Intl.supportedValuesOf === "function"
+    ? Intl.supportedValuesOf("timeZone")
+    : FALLBACK_TIMEZONES;
+  return [...new Set(["UTC", ...supported, selectedTimezone])].sort((left, right) =>
+    left === "UTC" ? -1 : right === "UTC" ? 1 : left.localeCompare(right)
+  );
+}
+
+function timezoneOffsetLabel(timezone: string): string {
+  try {
+    const offset = new Intl.DateTimeFormat("en", { timeZone: timezone, timeZoneName: "shortOffset" })
+      .formatToParts(new Date())
+      .find((part) => part.type === "timeZoneName")?.value ?? "GMT";
+    const match = /^GMT([+-])(\d{1,2})(?::?(\d{2}))?$/.exec(offset);
+    if (!match) return "UTC+00:00";
+    return `UTC${match[1]}${match[2].padStart(2, "0")}:${(match[3] ?? "00").padStart(2, "0")}`;
+  } catch {
+    return "UTC+00:00";
+  }
+}
 
 async function readError(response: Response): Promise<string> {
   try {
@@ -150,6 +176,7 @@ export default function Home() {
   const [confirmAccountPassword, setConfirmAccountPassword] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [timezoneDraft, setTimezoneDraft] = useState("UTC");
+  const timezoneOptions = useMemo(() => getTimezoneOptions(timezoneDraft), [timezoneDraft]);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const columnMenuRef = useRef<HTMLDivElement>(null);
 
@@ -866,7 +893,7 @@ export default function Home() {
             <form className="form-grid admin-form" onSubmit={handleUpdateTimezone}>
               <label>Timezone
                 <select value={timezoneDraft} onChange={(event) => setTimezoneDraft(event.target.value)}>
-                  {[...new Set([...TIMEZONES, timezoneDraft])].map((timezone) => <option value={timezone} key={timezone}>{timezone}</option>)}
+                  {timezoneOptions.map((timezone) => <option value={timezone} key={timezone}>{timezoneOffsetLabel(timezone)} · {timezone.replaceAll("_", " ")}</option>)}
                 </select>
               </label>
               <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Save timezone"}</button></div>

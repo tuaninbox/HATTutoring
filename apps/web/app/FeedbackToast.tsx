@@ -14,8 +14,12 @@ export function FeedbackToast({ message, kind = "success", onDismiss }: {
     return () => window.clearTimeout(timeout);
   }, [message]);
   if (!message || !visible) return null;
-  return <p className={`feedback feedback-${kind}`} role={kind === "error" ? "alert" : "status"}>
-    <span>{message}</span>
+  return <div className={`feedback feedback-${kind}`} role={kind === "error" ? "alert" : "status"}>
+    <span className="feedback-icon" aria-hidden="true">{kind === "error" ? "!" : "✓"}</span>
+    <div className="feedback-content">
+      <strong>{kind === "error" ? "Action needed" : "Success"}</strong>
+      <span>{message}</span>
+    </div>
     <button type="button" className="feedback-dismiss" aria-label="Dismiss notification" onClick={() => { setVisible(false); onDismiss?.(); }}>×</button>
-  </p>;
+  </div>;
 }
