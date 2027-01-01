@@ -95,9 +95,9 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .section-nav button.active, .section-nav a.active { border-bottom-color: var(--green); }
 .section-nav-menu { position: relative; flex: 0 0 auto; align-self: stretch; display: flex; align-items: flex-end; }
 .section-nav-menu > button { display: inline-flex; align-items: center; gap: 6px; }
-.section-nav-chevron { font-size: 18px; line-height: 1; }
+.section-nav-chevron { width: 15px; height: 15px; flex: 0 0 auto; transition: transform .18s ease; }
+.section-nav-chevron.is-open { transform: rotate(180deg); }
 .section-submenu { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; display: grid; min-width: 220px; padding: 7px; border: 1px solid var(--line); border-radius: 11px; background: white; box-shadow: 0 14px 34px rgba(24, 43, 39, .16); }
-.section-nav .section-submenu-heading { padding: 9px 11px 7px; color: var(--muted); font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
 .section-nav .section-submenu button { width: 100%; min-height: 38px; padding: 8px 11px; border: 0; border-radius: 7px; color: var(--ink); background: transparent; text-align: left; font-size: 14px; font-weight: 650; }
 .section-nav .section-submenu button:hover, .section-nav .section-submenu button.active { border: 0; color: var(--green-dark); background: var(--mint); }
 .learning-workspace { min-width: 0; }
