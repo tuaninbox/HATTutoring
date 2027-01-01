@@ -167,6 +167,8 @@ class TenantAccountSummary(BaseModel):
     email: str | None
     role_codes: list[str]
     year_level: int | None = Field(default=None, ge=1, le=12)
+    copy_content_allowed: bool = False
+    exercise_pdf_export_allowed: bool = False
     is_active: bool
     archived_at: datetime | None = None
     linked_accounts: list[str] = Field(default_factory=list)
@@ -186,6 +188,8 @@ class UpdateManagedAccountRequest(BaseModel):
     email: str | None = Field(default=None, max_length=254)
     new_password: str | None = Field(default=None, min_length=12, max_length=128)
     password_confirmation: str | None = Field(default=None, min_length=12, max_length=128)
+    copy_content_allowed: bool | None = None
+    exercise_pdf_export_allowed: bool | None = None
 
     @field_validator("username")
     @classmethod
@@ -221,6 +225,18 @@ class UpdateManagedAccountRequest(BaseModel):
 
 class UpdateStudentYearLevelRequest(BaseModel):
     year_level: int = Field(ge=1, le=12)
+
+
+class AccountTablePreferences(BaseModel):
+    visible_columns: dict[Literal["username", "first_name", "last_name", "email", "roles", "organization", "linked_accounts", "status"], bool]
+    sort_by: Literal["username", "first_name", "last_name", "email", "roles", "organization", "linked_accounts", "status"] = "username"
+    sort_order: Literal["asc", "desc"] = "asc"
+
+    @model_validator(mode="after")
+    def require_visible_account_column(self):
+        if not any(self.visible_columns.values()):
+            raise ValueError("At least one account column must remain visible")
+        return self
 
 
 class GuardianLinkRequest(BaseModel):

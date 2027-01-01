@@ -8,7 +8,7 @@ import { FeedbackToast } from "../../../FeedbackToast";
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; platform_roles: string[]; memberships: Membership[] };
 type Tenant = { id: string; name: string; slug: string };
-type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; is_active: boolean; linked_accounts: string[] };
+type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; copy_content_allowed: boolean; exercise_pdf_export_allowed: boolean; is_active: boolean; linked_accounts: string[] };
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
 type ApiError = { error?: { message?: string }; detail?: string };
 type LinkedStudentAccount = { link_id: string; user_id: string; username: string };
@@ -44,6 +44,8 @@ export default function EditAccountPage() {
   const [guardianAttested, setGuardianAttested] = useState(false);
   const [studentUserId, setStudentUserId] = useState("");
   const [yearLevel, setYearLevel] = useState("");
+  const [copyContentAllowed, setCopyContentAllowed] = useState(false);
+  const [exercisePdfExportAllowed, setExercisePdfExportAllowed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -84,6 +86,7 @@ export default function EditAccountPage() {
   const linkedParents = account?.linked_accounts.flatMap((linked) => linked.startsWith("Guardian:") ? linked.slice("Guardian:".length).split(",").map((name) => name.trim()).filter(Boolean) : []) ?? [];
   const canEditNameField = Boolean(account?.is_active && (isTenantAccount ? canEditUsername : isAdmin));
   const canEditYearLevel = Boolean(isTenantAccount && isStudentAccount && account?.is_active && (isAdmin || isOperator || tenantRoles.includes("teacher")));
+  const canManageContentPermissions = Boolean(isTenantAccount && (isParentAccount || isStudentAccount) && account?.is_active && (isAdmin || isOperator || tenantRoles.includes("teacher")));
   const canLinkStudent = Boolean(isTenantAccount && tenantAccount?.role_codes.includes("parent") && (isAdmin || isOperator));
   const studentCandidates = tenantAccounts.filter((item) =>
     item.user_id !== userId && item.role_codes.includes("student") && !linkedStudentAccounts.some((linked) => linked.user_id === item.user_id)
@@ -130,6 +133,8 @@ export default function EditAccountPage() {
         setLastName(target.last_name);
         setEmail(target.email ?? "");
         setYearLevel("year_level" in target && target.year_level !== null ? String(target.year_level) : "");
+        setCopyContentAllowed("copy_content_allowed" in target ? target.copy_content_allowed : false);
+        setExercisePdfExportAllowed("exercise_pdf_export_allowed" in target ? target.exercise_pdf_export_allowed : false);
         if (queryTenantId && "role_codes" in target && target.role_codes.includes("parent") && (current.platform_roles.includes("admin") || current.memberships.some((membership) => membership.tenant_id === queryTenantId && membership.roles.includes("operator")))) {
           const linksResponse = await fetch(`/api/v1/tenants/${queryTenantId}/accounts/${userId}/guardian-links`, { cache: "no-store" });
           if (linksResponse.ok) setLinkedStudentAccounts(await linksResponse.json() as LinkedStudentAccount[]);
@@ -164,7 +169,10 @@ export default function EditAccountPage() {
         first_name: firstName,
         last_name: lastName,
         ...(canEditCredentials ? { email: email || null } : {}),
-        ...(newPassword ? { new_password: newPassword, password_confirmation: passwordConfirmation } : {})
+        ...(newPassword ? { new_password: newPassword, password_confirmation: passwordConfirmation } : {}),
+        ...(canManageContentPermissions && (copyContentAllowed !== tenantAccount?.copy_content_allowed || exercisePdfExportAllowed !== tenantAccount?.exercise_pdf_export_allowed)
+          ? { copy_content_allowed: copyContentAllowed, exercise_pdf_export_allowed: exercisePdfExportAllowed }
+          : {})
       };
       const yearLevelChanged = canEditYearLevel && yearLevel !== "" && Number(yearLevel) !== tenantAccount?.year_level;
       if (yearLevelChanged) {
@@ -200,7 +208,7 @@ export default function EditAccountPage() {
         if (linksResponse.ok) setLinkedStudentAccounts(await linksResponse.json() as LinkedStudentAccount[]);
       }
       setNotice("Account details saved.");
-      setAccount({ ...account, username, first_name: firstName, last_name: lastName, linked_accounts: updatedLinkedAccounts, ...(canEditYearLevel ? { year_level: Number(yearLevel) } : {}), ...(canEditCredentials ? { email: email || null } : {}) } as TenantAccount | AdminAccount);
+      setAccount({ ...account, username, first_name: firstName, last_name: lastName, linked_accounts: updatedLinkedAccounts, ...(canEditYearLevel ? { year_level: Number(yearLevel) } : {}), ...(canManageContentPermissions ? { copy_content_allowed: copyContentAllowed, exercise_pdf_export_allowed: exercisePdfExportAllowed } : {}), ...(canEditCredentials ? { email: email || null } : {}) } as TenantAccount | AdminAccount);
       if (userId === user?.user_id) setUser((current) => current ? { ...current, username, first_name: firstName, last_name: lastName, ...(canEditCredentials ? { email: email || null } : {}) } : current);
       setNewPassword("");
       setPasswordConfirmation("");
@@ -303,6 +311,7 @@ export default function EditAccountPage() {
             <div className="account-edit-columns">
               <div className="account-edit-left">
                 {canEditYearLevel && <label>Year level<select value={yearLevel} onChange={(event) => setYearLevel(event.target.value)} required><option value="">Choose year level</option>{Array.from({ length: 12 }, (_, index) => index + 1).map((level) => <option value={level} key={level}>Year {level}</option>)}</select></label>}
+                {canManageContentPermissions && <section className="linked-account-section"><h3>Learning content permissions</h3><p className="muted">These controls are managed by staff and are not shown in Parent or Student Settings.</p><label className="check-label"><input type="checkbox" checked={copyContentAllowed} onChange={(event) => setCopyContentAllowed(event.target.checked)} /><span>Allow copying learning content</span></label><label className="check-label"><input type="checkbox" checked={exercisePdfExportAllowed} onChange={(event) => setExercisePdfExportAllowed(event.target.checked)} /><span>Allow exporting exercises to PDF</span></label></section>}
                 {canEditNameField ? <label>Username<input required minLength={3} maxLength={80} value={username} onChange={(event) => setUsername(event.target.value)} /></label> : <div className="account-readonly-field"><span>Username</span><strong>{account.username}</strong></div>}
                 {canEditNameField ? <>
                   <label>First name<input required maxLength={80} value={firstName} onChange={(event) => setFirstName(event.target.value)} /></label>

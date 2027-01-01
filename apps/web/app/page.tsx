@@ -20,11 +20,12 @@ type Tenant = { id: string; name: string; slug: string; archive_retention_days?:
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
 type Section = "overview" | "accounts" | "administration" | "settings";
-type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; is_active: boolean; archived_at: string | null; linked_accounts: string[] };
+type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; copy_content_allowed: boolean; exercise_pdf_export_allowed: boolean; is_active: boolean; archived_at: string | null; linked_accounts: string[] };
 type TenantAccountTable = { items: TenantAccount[]; total: number; offset: number; limit: number };
 type AccountRow = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; organization_name: string; linked_accounts: string[]; is_active: boolean; archived_at: string | null };
 type AccountColumnKey = "username" | "first_name" | "last_name" | "email" | "roles" | "organization" | "linked_accounts" | "status";
 type AccountSortOrder = "asc" | "desc";
+type AccountTablePreferences = { visible_columns: Record<AccountColumnKey, boolean>; sort_by: AccountColumnKey; sort_order: AccountSortOrder };
 type Overview = { active_accounts_by_role: Record<string, number>; archived_accounts_by_role: Record<string, number>; organization_total: number; linked_student_accounts: string[] };
 type ApiError = { error?: { message?: string }; detail?: string };
 type ConfirmRequest = { title: string; message: string; confirmLabel: string; danger?: boolean; onConfirm: () => void };
@@ -270,6 +271,14 @@ export default function Home() {
         setProfileLastName(current?.last_name ?? "");
         setTimezoneDraft(current?.timezone ?? "UTC");
         if (current) {
+          const preferencesResponse = await fetch("/api/v1/auth/account/preferences", { cache: "no-store" });
+          if (!preferencesResponse.ok) throw new Error(await readError(preferencesResponse));
+          const preferences = await preferencesResponse.json() as AccountTablePreferences;
+          if (active) {
+            setVisibleAccountColumns(preferences.visible_columns);
+            setAccountSortBy(preferences.sort_by);
+            setAccountSortOrder(preferences.sort_order);
+          }
           const yearResponse = await fetch("/api/v1/auth/account/year-levels", { cache: "no-store" });
           if (!yearResponse.ok) throw new Error(await readError(yearResponse));
           const entries = await yearResponse.json() as StudentYearLevelEntry[];
@@ -441,6 +450,19 @@ export default function Home() {
       setUser(current);
       setEmailDraft(current.email ?? "");
       setTimezoneDraft(current.timezone ?? "UTC");
+      const preferencesResponse = await fetch("/api/v1/auth/account/preferences", { cache: "no-store" });
+      if (preferencesResponse.ok) {
+        const preferences = await preferencesResponse.json() as AccountTablePreferences;
+        setVisibleAccountColumns(preferences.visible_columns);
+        setAccountSortBy(preferences.sort_by);
+        setAccountSortOrder(preferences.sort_order);
+      }
+      const yearResponse = await fetch("/api/v1/auth/account/year-levels", { cache: "no-store" });
+      if (yearResponse.ok) {
+        const entries = await yearResponse.json() as StudentYearLevelEntry[];
+        setYearLevelEntries(entries);
+        setYearLevelDrafts(Object.fromEntries(entries.map((entry) => [`${entry.tenant_id}:${entry.student_user_id}`, entry.year_level === null ? "" : String(entry.year_level)])));
+      }
       setSection("overview");
       setCsrfToken(result.csrf_token);
       setPassword("");
@@ -549,6 +571,41 @@ export default function Home() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveAccountTablePreferences(next: Partial<AccountTablePreferences>) {
+    const payload: AccountTablePreferences = {
+      visible_columns: visibleAccountColumns,
+      sort_by: accountSortBy,
+      sort_order: accountSortOrder,
+      ...next,
+    };
+    setVisibleAccountColumns(payload.visible_columns);
+    setAccountSortBy(payload.sort_by);
+    setAccountSortOrder(payload.sort_order);
+    if (!user) return;
+    try {
+      const response = await fetch("/api/v1/auth/account/preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save table preferences.");
+    }
+  }
+
+  function toggleAccountColumn(column: AccountColumnKey) {
+    const next = { ...visibleAccountColumns, [column]: !visibleAccountColumns[column] };
+    if (visibleAccountColumns[column] && visibleAccountColumnCount === 1) return;
+    void saveAccountTablePreferences({ visible_columns: next });
+  }
+
+  function sortAccountColumn(column: AccountColumnKey) {
+    const nextOrder = accountSortBy === column ? accountSortOrder === "asc" ? "desc" : "asc" : "asc";
+    setAccountOffset(0);
+    void saveAccountTablePreferences({ sort_by: column, sort_order: nextOrder });
   }
 
   async function saveStudentYearLevel(entry: StudentYearLevelEntry) {
@@ -1045,8 +1102,8 @@ export default function Home() {
                     <table className="data-table">
                       <thead>
                         <tr>
-                          {ACCOUNT_COLUMNS.filter((column) => visibleAccountColumns[column.key]).map((column) => <th key={column.key} aria-sort={accountSortBy === column.key ? accountSortOrder === "asc" ? "ascending" : "descending" : "none"}><button type="button" className="sort-header" aria-label={`Sort by ${column.label}`} onClick={() => { if (accountSortBy === column.key) setAccountSortOrder((order) => order === "asc" ? "desc" : "asc"); else { setAccountSortBy(column.key); setAccountSortOrder("asc"); } setAccountOffset(0); }}>{column.label}<span aria-hidden="true">{accountSortBy === column.key ? accountSortOrder === "asc" ? "↑" : "↓" : "↕"}</span></button></th>)}
-                          <th><div className="action-header">Action<div className="column-menu-wrap" ref={columnMenuRef}><button type="button" className="table-icon-link column-menu-trigger" aria-label="Choose visible account columns" title="Choose visible columns" aria-expanded={columnMenuOpen} onClick={() => setColumnMenuOpen((open) => !open)}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="2.4" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.6v2M10 15.4v2M17.4 10h-2M4.6 10h-2m12.6-5.2-1.4 1.4M6.2 13.8l-1.4 1.4m10.4 0-1.4-1.4m-7.6-7.6L4.8 4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></button>{columnMenuOpen && <div className="column-menu" role="group" aria-label="Visible account columns">{ACCOUNT_COLUMNS.map((column) => <label key={column.key}><input type="checkbox" checked={visibleAccountColumns[column.key]} disabled={visibleAccountColumns[column.key] && visibleAccountColumnCount === 1} onChange={() => setVisibleAccountColumns((current) => ({ ...current, [column.key]: !current[column.key] }))} />{column.label}</label>)}</div>}</div></div></th>
+                          {ACCOUNT_COLUMNS.filter((column) => visibleAccountColumns[column.key]).map((column) => <th key={column.key} aria-sort={accountSortBy === column.key ? accountSortOrder === "asc" ? "ascending" : "descending" : "none"}><button type="button" className="sort-header" aria-label={`Sort by ${column.label}`} onClick={() => sortAccountColumn(column.key)}>{column.label}<span aria-hidden="true">{accountSortBy === column.key ? accountSortOrder === "asc" ? "↑" : "↓" : "↕"}</span></button></th>)}
+                          <th><div className="action-header">Action<div className="column-menu-wrap" ref={columnMenuRef}><button type="button" className="table-icon-link column-menu-trigger" aria-label="Choose visible account columns" title="Choose visible columns" aria-expanded={columnMenuOpen} onClick={() => setColumnMenuOpen((open) => !open)}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="2.4" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.6v2M10 15.4v2M17.4 10h-2M4.6 10h-2m12.6-5.2-1.4 1.4M6.2 13.8l-1.4 1.4m10.4 0-1.4-1.4m-7.6-7.6L4.8 4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></button>{columnMenuOpen && <div className="column-menu" role="group" aria-label="Visible account columns">{ACCOUNT_COLUMNS.map((column) => <label key={column.key}><input type="checkbox" checked={visibleAccountColumns[column.key]} disabled={visibleAccountColumns[column.key] && visibleAccountColumnCount === 1} onChange={() => toggleAccountColumn(column.key)} />{column.label}</label>)}</div>}</div></div></th>
                         </tr>
                       </thead>
                       <tbody>{visibleAccountRows.map((account) => (

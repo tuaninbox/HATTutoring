@@ -25,6 +25,8 @@
 - Organizations presents the organizations table with name and slug; organization IDs are not displayed. It has an Admin-only Add organization button that reveals the add form. Admins edit organization name and slug in the selected table row with Save and Cancel actions. Do not render account provisioning, a separate organization edit form, manage accounts, or archived accounts sections in Organizations.
 - Every authenticated page has a top-right clickable signed-in username menu containing Settings and Log out. Dismiss it on outside click or tap and on Escape. Settings exposes the user's own account details and editable preferences; email/password edits require current-password verification.
 - Store a per-user IANA timezone preference (default UTC). Offer broad supported IANA zone coverage and show each zone's current UTC offset, including daylight-saving adjustments. Persist timestamps in UTC and render dates/times in the user's selected timezone consistently across pages.
+- Persist user-specific interface preferences in the account profile, including visible account-table columns and sort order. Add question, lesson, exercise, and test preferences to the same server-stored profile structure as those UI features are introduced; do not rely on browser-only state for signed-in user preferences.
+- Parent and Student profiles have separate tenant-scoped copy-content and exercise-PDF-export permissions, default off. Only Admins, Operators, and Teachers can see or change these in authorized account-management views; never show them in Parent/Student Settings.
 - New UI work must preserve these navigation, count, and authorization rules. Update the design documents and UI acceptance criteria when changing them.
 
 ### Backend

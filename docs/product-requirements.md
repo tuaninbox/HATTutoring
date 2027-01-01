@@ -370,4 +370,8 @@ Export permissions are stored per Parent/Student account and are visible only in
 - A Parent or Student may export an exercise to PDF only when the account's export permission is enabled.
 - A separate copy permission controls whether a Parent or Student may use ordinary copy functions on learning content.
 
+Store both permissions on the Parent/Student's tenant-scoped account profile, independently for each organization, and default them to off. Admins, Operators, and Teachers can view and change them only within their authorization scope. Never show these controls or permission values in Parent or Student Settings or expose them through self-service profile APIs. Enforce export and copy permissions server-side whenever those learning-content endpoints are implemented; hiding a control in the browser is not authorization.
+
 When copy permission is off, apply best-effort browser controls such as disabling text selection and intercepting common copy keyboard shortcuts and context-menu copying. When the browser window loses focus or the document becomes hidden, cover protected content with a masking overlay and reveal it again when focus returns. These controls cannot reliably prevent operating-system or browser screenshots or other capture methods; do not represent them as complete copy protection.
+
+Persist each user's preferences with their account profile. Current preferences include timezone and account-table visible columns and sort order. Add question, lesson, exercise, and test display or workflow preferences to the same validated, server-stored preference structure as those features are implemented; keep preferences private to the owning user and separate them from tenant-scoped permissions.

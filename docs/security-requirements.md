@@ -202,6 +202,8 @@ Protect the audit trail as sensitive personal data because it includes usernames
 
 Expose the full technical audit trail to Platform Admins across the deployment and to Operators only within their assigned tenant scope, with per-actor/per-user history searchable only inside that scope. Teachers, Parents, and Students do not receive technical audit details; they use the separate curriculum-focused learning reports, each limited to assigned students, linked children, or the student's own work respectively. Technical audit visibility must not grant access to student learning content. Enforce these scopes in the API, audit every audit-trail query, and define retention, deletion, and export controls for audit data before production.
 
+Parent/Student copy and exercise-PDF-export permissions are tenant-scoped account settings, default off, and visible/changeable only by Admins, assigned Operators, and Teachers within assigned student scope. Do not include these flags in Parent/Student self-profile responses. Any future copy or export endpoint must read and enforce the stored membership permission on the server and audit the action; browser controls alone are insufficient.
+
 ## Secure Error Handling
 
 Requirements:

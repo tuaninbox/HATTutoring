@@ -35,6 +35,7 @@ from app.models import (
 )
 from app.schemas import (
     AdminAccountSummary,
+    AccountTablePreferences,
     AdminArchiveSummary,
     ArchiveResponse,
     ChangePasswordRequest,
@@ -55,6 +56,7 @@ from app.schemas import (
     TenantAccountTablePage,
     TenantSummary,
     UpdateAccountProfileRequest,
+    AccountTablePreferences,
     UpdateEmailRequest,
     UpdateManagedAccountRequest,
     UpdateStudentYearLevelRequest,
@@ -520,6 +522,50 @@ def update_account_timezone(
     return {"timezone": auth.user.timezone}
 
 
+DEFAULT_ACCOUNT_TABLE_PREFERENCES = {
+    "visible_columns": {
+        "username": True, "first_name": True, "last_name": True, "email": True,
+        "roles": True, "organization": True, "linked_accounts": True, "status": True,
+    },
+    "sort_by": "username",
+    "sort_order": "asc",
+}
+
+
+@app.get("/api/v1/auth/account/preferences", response_model=AccountTablePreferences)
+def get_account_preferences(
+    auth: AuthContext = Depends(require_auth),
+) -> AccountTablePreferences:
+    saved = auth.user.preferences or {}
+    account_table = saved.get("account_table") or {}
+    visible_columns = {
+        **DEFAULT_ACCOUNT_TABLE_PREFERENCES["visible_columns"],
+        **account_table.get("visible_columns", {}),
+    }
+    return AccountTablePreferences(
+        **{**DEFAULT_ACCOUNT_TABLE_PREFERENCES, **account_table, "visible_columns": visible_columns}
+    )
+
+
+@app.patch("/api/v1/auth/account/preferences", response_model=AccountTablePreferences)
+def update_account_preferences(
+    payload: AccountTablePreferences,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> AccountTablePreferences:
+    require_csrf(request, db, auth)
+    current = dict(auth.user.preferences or {})
+    current["account_table"] = payload.model_dump()
+    auth.user.preferences = current
+    add_audit_event(
+        db, "account_preferences_changed", "user",
+        actor_user_id=auth.user.id, resource_id=auth.user.id,
+    )
+    db.commit()
+    return payload
+
+
 @app.patch("/api/v1/auth/account/email")
 def update_account_email(
     payload: UpdateEmailRequest,
@@ -735,6 +781,8 @@ def update_admin_account(
 ) -> AdminAccountSummary:
     require_csrf(request, db, auth)
     require_permission(db, auth.user.id, "manage_account_all")
+    if payload.model_fields_set.intersection({"copy_content_allowed", "exercise_pdf_export_allowed"}):
+        raise HTTPException(status_code=422, detail="Content permissions must be managed in an organization scope")
     target = db.get(User, user_id)
     if target is None or not target.is_active or target.archived_at is not None:
         raise HTTPException(status_code=404, detail="Active account not found")
@@ -898,7 +946,7 @@ def list_tenant_accounts(
     ).all()
     accounts: list[TenantAccountSummary] = []
     linked_by_user = linked_account_labels(db, tenant_id=tenant_uuid)
-    for _, target in rows:
+    for membership, target in rows:
         role_codes = get_tenant_role_codes(db, target.id, tenant_uuid)
         if is_teacher and not (is_admin or is_operator) and (
             target.id == auth.user.id
@@ -918,6 +966,8 @@ def list_tenant_accounts(
                     StudentProfile.tenant_id == tenant_uuid,
                     StudentProfile.user_id == target.id,
                 )) if "student" in role_codes else None),
+                copy_content_allowed=membership.copy_content_allowed,
+                exercise_pdf_export_allowed=membership.exercise_pdf_export_allowed,
                 is_active=target.is_active,
                 archived_at=target.archived_at,
                 linked_accounts=linked_by_user.get(target.id, []),
@@ -966,7 +1016,7 @@ def tenant_account_table(
         ).all()
         archived_accounts: list[TenantAccountSummary] = []
         linked_by_user = linked_account_labels(db, tenant_id=tenant_uuid)
-        for _, target in archived_rows:
+        for membership, target in archived_rows:
             target_roles = get_tenant_role_codes(db, target.id, tenant_uuid)
             if is_teacher and not (is_admin or is_operator) and (
                 not target_roles.intersection({"parent", "student"})
@@ -985,6 +1035,8 @@ def tenant_account_table(
                         StudentProfile.tenant_id == tenant_uuid,
                         StudentProfile.user_id == target.id,
                     )) if "student" in target_roles else None),
+                    copy_content_allowed=membership.copy_content_allowed,
+                    exercise_pdf_export_allowed=membership.exercise_pdf_export_allowed,
                     is_active=False,
                     archived_at=target.archived_at,
                     linked_accounts=linked_by_user.get(target.id, []),
@@ -1172,6 +1224,39 @@ def update_tenant_account(
     ):
         deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "teacher_account_scope_denied")
 
+    permission_fields = {"copy_content_allowed", "exercise_pdf_export_allowed"}
+    if payload.model_fields_set.intersection(permission_fields):
+        if not target_roles.intersection({"parent", "student"}):
+            raise HTTPException(status_code=422, detail="Content permissions apply only to Parent and Student accounts")
+        if is_teacher and not (is_admin or is_operator):
+            teacher_membership_id = db.scalar(select(TenantMembership.id).where(
+                TenantMembership.tenant_id == tenant_uuid,
+                TenantMembership.user_id == auth.user.id,
+                TenantMembership.status == "active",
+            ))
+            assigned_student_ids = select(TeacherStudentAssignment.student_id).where(
+                TeacherStudentAssignment.tenant_id == tenant_uuid,
+                TeacherStudentAssignment.teacher_membership_id == teacher_membership_id,
+                TeacherStudentAssignment.is_active.is_(True),
+            )
+            if "student" in target_roles:
+                student_profile = db.scalar(select(StudentProfile.id).where(
+                    StudentProfile.tenant_id == tenant_uuid,
+                    StudentProfile.user_id == target.id,
+                ))
+                in_teacher_scope = student_profile is not None and student_profile in db.scalars(assigned_student_ids).all()
+            else:
+                in_teacher_scope = db.scalar(select(ParentStudentLink.id)
+                    .join(StudentProfile, StudentProfile.id == ParentStudentLink.student_id)
+                    .where(
+                        ParentStudentLink.tenant_id == tenant_uuid,
+                        ParentStudentLink.parent_membership_id == membership.id,
+                        ParentStudentLink.status == "active",
+                        StudentProfile.id.in_(assigned_student_ids),
+                    )) is not None
+            if not in_teacher_scope:
+                deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "teacher_content_permission_scope_denied")
+
     if ("email" in payload.model_fields_set or payload.new_password is not None) and not (is_admin or is_operator):
         deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "account_credential_update_not_permitted")
 
@@ -1187,6 +1272,12 @@ def update_tenant_account(
     if payload.new_password is not None:
         target.password_hash = create_password_hash(payload.new_password)
         revoke_user_sessions(db, target.id, except_session_id=auth.session.id if target.id == auth.user.id else None)
+    old_copy = membership.copy_content_allowed
+    old_export = membership.exercise_pdf_export_allowed
+    if payload.copy_content_allowed is not None:
+        membership.copy_content_allowed = payload.copy_content_allowed
+    if payload.exercise_pdf_export_allowed is not None:
+        membership.exercise_pdf_export_allowed = payload.exercise_pdf_export_allowed
     try:
         db.flush()
     except IntegrityError as exc:
@@ -1204,6 +1295,12 @@ def update_tenant_account(
         add_audit_event(db, "managed_account_email_changed", "user", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=target.id)
     if payload.new_password is not None:
         add_audit_event(db, "managed_account_password_changed", "user", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=target.id)
+    if old_copy != membership.copy_content_allowed or old_export != membership.exercise_pdf_export_allowed:
+        add_audit_event(
+            db, "learner_content_permissions_changed", "tenant_membership",
+            actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=membership.id,
+            reason=f"copy:{int(old_copy)}->{int(membership.copy_content_allowed)};exercise_pdf:{int(old_export)}->{int(membership.exercise_pdf_export_allowed)}",
+        )
     db.commit()
     return TenantAccountSummary(
         user_id=target.id,
@@ -1216,6 +1313,8 @@ def update_tenant_account(
             StudentProfile.tenant_id == tenant_uuid,
             StudentProfile.user_id == target.id,
         )) if "student" in target_roles else None),
+        copy_content_allowed=membership.copy_content_allowed,
+        exercise_pdf_export_allowed=membership.exercise_pdf_export_allowed,
         is_active=target.is_active,
         archived_at=target.archived_at,
     )
