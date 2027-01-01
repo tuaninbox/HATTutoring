@@ -8,7 +8,7 @@ import { FeedbackToast } from "../../../FeedbackToast";
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
 type CurrentUser = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; platform_roles: string[]; memberships: Membership[] };
 type Tenant = { id: string; name: string; slug: string };
-type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; is_active: boolean; linked_accounts: string[] };
+type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; is_active: boolean; linked_accounts: string[] };
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
 type ApiError = { error?: { message?: string }; detail?: string };
 type LinkedStudentAccount = { link_id: string; user_id: string; username: string };
@@ -43,6 +43,7 @@ export default function EditAccountPage() {
   const [consentVersion, setConsentVersion] = useState("guardian-consent-v1");
   const [guardianAttested, setGuardianAttested] = useState(false);
   const [studentUserId, setStudentUserId] = useState("");
+  const [yearLevel, setYearLevel] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -82,6 +83,7 @@ export default function EditAccountPage() {
   const linkedStudents = account?.linked_accounts.flatMap((linked) => linked.startsWith("Student:") ? linked.slice("Student:".length).split(",").map((name) => name.trim()).filter(Boolean) : []) ?? [];
   const linkedParents = account?.linked_accounts.flatMap((linked) => linked.startsWith("Guardian:") ? linked.slice("Guardian:".length).split(",").map((name) => name.trim()).filter(Boolean) : []) ?? [];
   const canEditNameField = Boolean(account?.is_active && (isTenantAccount ? canEditUsername : isAdmin));
+  const canEditYearLevel = Boolean(isTenantAccount && isStudentAccount && account?.is_active && (isAdmin || isOperator || tenantRoles.includes("teacher")));
   const canLinkStudent = Boolean(isTenantAccount && tenantAccount?.role_codes.includes("parent") && (isAdmin || isOperator));
   const studentCandidates = tenantAccounts.filter((item) =>
     item.user_id !== userId && item.role_codes.includes("student") && !linkedStudentAccounts.some((linked) => linked.user_id === item.user_id)
@@ -127,6 +129,7 @@ export default function EditAccountPage() {
         setFirstName(target.first_name);
         setLastName(target.last_name);
         setEmail(target.email ?? "");
+        setYearLevel("year_level" in target && target.year_level !== null ? String(target.year_level) : "");
         if (queryTenantId && "role_codes" in target && target.role_codes.includes("parent") && (current.platform_roles.includes("admin") || current.memberships.some((membership) => membership.tenant_id === queryTenantId && membership.roles.includes("operator")))) {
           const linksResponse = await fetch(`/api/v1/tenants/${queryTenantId}/accounts/${userId}/guardian-links`, { cache: "no-store" });
           if (linksResponse.ok) setLinkedStudentAccounts(await linksResponse.json() as LinkedStudentAccount[]);
@@ -163,6 +166,15 @@ export default function EditAccountPage() {
         ...(canEditCredentials ? { email: email || null } : {}),
         ...(newPassword ? { new_password: newPassword, password_confirmation: passwordConfirmation } : {})
       };
+      const yearLevelChanged = canEditYearLevel && yearLevel !== "" && Number(yearLevel) !== tenantAccount?.year_level;
+      if (yearLevelChanged) {
+        const yearResponse = await fetch(`/api/v1/tenants/${tenantId}/students/${userId}/year-level`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+          body: JSON.stringify({ year_level: Number(yearLevel) })
+        });
+        if (!yearResponse.ok) throw new Error(await readError(yearResponse));
+      }
       const accountResponse = await fetch(path, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
@@ -188,7 +200,7 @@ export default function EditAccountPage() {
         if (linksResponse.ok) setLinkedStudentAccounts(await linksResponse.json() as LinkedStudentAccount[]);
       }
       setNotice("Account details saved.");
-      setAccount({ ...account, username, first_name: firstName, last_name: lastName, linked_accounts: updatedLinkedAccounts, ...(canEditCredentials ? { email: email || null } : {}) } as TenantAccount | AdminAccount);
+      setAccount({ ...account, username, first_name: firstName, last_name: lastName, linked_accounts: updatedLinkedAccounts, ...(canEditYearLevel ? { year_level: Number(yearLevel) } : {}), ...(canEditCredentials ? { email: email || null } : {}) } as TenantAccount | AdminAccount);
       if (userId === user?.user_id) setUser((current) => current ? { ...current, username, first_name: firstName, last_name: lastName, ...(canEditCredentials ? { email: email || null } : {}) } : current);
       setNewPassword("");
       setPasswordConfirmation("");
@@ -284,11 +296,13 @@ export default function EditAccountPage() {
               {globalAccount && <div><dt>Organization</dt><dd>{globalAccount.memberships.map((membership) => membership.tenant_name).join(", ") || "No membership in organization"}</dd></div>}
               <div><dt>Role</dt><dd>{tenantAccount ? tenantAccount.role_codes.join(", ") || "No role" : globalAccount ? [...globalAccount.platform_roles, ...globalAccount.memberships.flatMap((membership) => membership.roles)].join(", ") || "No role" : "No role"}</dd></div>
               {isStudentAccount && <div><dt>Guardian</dt><dd>{linkedParents.length ? linkedParents.join(", ") : "No linked guardian"}</dd></div>}
+              {isStudentAccount && <div><dt>Year level</dt><dd>{yearLevel ? `Year ${yearLevel}` : "Not set"}</dd></div>}
             </dl>
             {canEditCredentials && <p className="scope-note">Administrators and Operators may update the email address and set a new password for accounts in their authorized scope.</p>}
             {!canEditCredentials && <p className="scope-note">Email and password changes are restricted to the account holder in Settings.</p>}
             <div className="account-edit-columns">
               <div className="account-edit-left">
+                {canEditYearLevel && <label>Year level<select value={yearLevel} onChange={(event) => setYearLevel(event.target.value)} required><option value="">Choose year level</option>{Array.from({ length: 12 }, (_, index) => index + 1).map((level) => <option value={level} key={level}>Year {level}</option>)}</select></label>}
                 {canEditNameField ? <label>Username<input required minLength={3} maxLength={80} value={username} onChange={(event) => setUsername(event.target.value)} /></label> : <div className="account-readonly-field"><span>Username</span><strong>{account.username}</strong></div>}
                 {canEditNameField ? <>
                   <label>First name<input required maxLength={80} value={firstName} onChange={(event) => setFirstName(event.target.value)} /></label>

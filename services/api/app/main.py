@@ -57,6 +57,7 @@ from app.schemas import (
     UpdateAccountProfileRequest,
     UpdateEmailRequest,
     UpdateManagedAccountRequest,
+    UpdateStudentYearLevelRequest,
     UpdateTenantRequest,
     UpdateTimezoneRequest,
 )
@@ -913,6 +914,10 @@ def list_tenant_accounts(
                 last_name=target.last_name,
                 email=target.email,
                 role_codes=sorted(role_codes),
+                year_level=(db.scalar(select(StudentProfile.year_level).where(
+                    StudentProfile.tenant_id == tenant_uuid,
+                    StudentProfile.user_id == target.id,
+                )) if "student" in role_codes else None),
                 is_active=target.is_active,
                 archived_at=target.archived_at,
                 linked_accounts=linked_by_user.get(target.id, []),
@@ -976,6 +981,10 @@ def tenant_account_table(
                     last_name=target.last_name,
                     email=target.email,
                     role_codes=sorted(target_roles),
+                    year_level=(db.scalar(select(StudentProfile.year_level).where(
+                        StudentProfile.tenant_id == tenant_uuid,
+                        StudentProfile.user_id == target.id,
+                    )) if "student" in target_roles else None),
                     is_active=False,
                     archived_at=target.archived_at,
                     linked_accounts=linked_by_user.get(target.id, []),
@@ -1203,9 +1212,133 @@ def update_tenant_account(
         last_name=target.last_name,
         email=target.email,
         role_codes=sorted(target_roles),
+        year_level=(db.scalar(select(StudentProfile.year_level).where(
+            StudentProfile.tenant_id == tenant_uuid,
+            StudentProfile.user_id == target.id,
+        )) if "student" in target_roles else None),
         is_active=target.is_active,
         archived_at=target.archived_at,
     )
+
+
+@app.get("/api/v1/auth/account/year-levels")
+def list_visible_student_year_levels(
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    """Return only the signed-in student's profiles and their linked children's profiles."""
+    results: dict[tuple[UUID, UUID], dict[str, object]] = {}
+    own_profiles = db.execute(
+        select(StudentProfile, Tenant, User)
+        .join(Tenant, Tenant.id == StudentProfile.tenant_id)
+        .join(User, User.id == StudentProfile.user_id)
+        .join(TenantMembership, (TenantMembership.tenant_id == StudentProfile.tenant_id) & (TenantMembership.user_id == StudentProfile.user_id))
+        .where(
+            StudentProfile.user_id == auth.user.id,
+            TenantMembership.status == "active",
+            Tenant.is_active.is_(True),
+        )
+    ).all()
+    for profile, tenant, student in own_profiles:
+        if "student" not in get_tenant_role_codes(db, auth.user.id, tenant.id):
+            continue
+        results[(tenant.id, student.id)] = {
+            "tenant_id": str(tenant.id), "tenant_name": tenant.name,
+            "student_user_id": str(student.id), "username": student.username,
+            "year_level": profile.year_level,
+        }
+
+    parent_rows = db.execute(
+        select(StudentProfile, Tenant, User)
+        .join(Tenant, Tenant.id == StudentProfile.tenant_id)
+        .join(User, User.id == StudentProfile.user_id)
+        .join(ParentStudentLink, ParentStudentLink.student_id == StudentProfile.id)
+        .join(TenantMembership, TenantMembership.id == ParentStudentLink.parent_membership_id)
+        .where(
+            TenantMembership.user_id == auth.user.id,
+            TenantMembership.status == "active",
+            ParentStudentLink.status == "active",
+            Tenant.is_active.is_(True),
+        )
+    ).all()
+    for profile, tenant, student in parent_rows:
+        results[(tenant.id, student.id)] = {
+            "tenant_id": str(tenant.id), "tenant_name": tenant.name,
+            "student_user_id": str(student.id), "username": student.username,
+            "year_level": profile.year_level,
+        }
+    return sorted(results.values(), key=lambda item: (str(item["tenant_name"]).casefold(), str(item["username"]).casefold()))
+
+
+@app.patch("/api/v1/tenants/{tenant_id}/students/{student_user_id}/year-level")
+def update_student_year_level(
+    tenant_id: str,
+    student_user_id: UUID,
+    payload: UpdateStudentYearLevelRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    profile = db.scalar(select(StudentProfile).where(
+        StudentProfile.tenant_id == tenant_uuid,
+        StudentProfile.user_id == student_user_id,
+    ))
+    student_membership = db.scalar(select(TenantMembership).where(
+        TenantMembership.tenant_id == tenant_uuid,
+        TenantMembership.user_id == student_user_id,
+        TenantMembership.status == "active",
+    ))
+    student = db.get(User, student_user_id)
+    if profile is None or student_membership is None or student is None or not student.is_active or student.archived_at is not None:
+        raise HTTPException(status_code=404, detail="Student profile not found")
+    if "student" not in get_tenant_role_codes(db, student_user_id, tenant_uuid):
+        raise HTTPException(status_code=404, detail="Student profile not found")
+
+    is_admin = user_has_platform_permission(db, auth.user.id, "manage_account_all")
+    is_operator = user_has_tenant_permission(db, auth.user.id, tenant_uuid, "manage_account_tenant")
+    allowed = is_admin or is_operator or student_user_id == auth.user.id
+    actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_uuid)
+    if not allowed and "parent" in actor_roles:
+        parent_membership = db.scalar(select(TenantMembership).where(
+            TenantMembership.tenant_id == tenant_uuid,
+            TenantMembership.user_id == auth.user.id,
+            TenantMembership.status == "active",
+        ))
+        allowed = parent_membership is not None and db.scalar(select(ParentStudentLink.id).where(
+            ParentStudentLink.tenant_id == tenant_uuid,
+            ParentStudentLink.parent_membership_id == parent_membership.id,
+            ParentStudentLink.student_id == profile.id,
+            ParentStudentLink.status == "active",
+        )) is not None
+    if not allowed and "teacher" in actor_roles and user_has_tenant_permission(db, auth.user.id, tenant_uuid, "create_account_tenant"):
+        teacher_membership = db.scalar(select(TenantMembership).where(
+            TenantMembership.tenant_id == tenant_uuid,
+            TenantMembership.user_id == auth.user.id,
+            TenantMembership.status == "active",
+        ))
+        allowed = teacher_membership is not None and db.scalar(select(TeacherStudentAssignment.id).where(
+            TeacherStudentAssignment.tenant_id == tenant_uuid,
+            TeacherStudentAssignment.teacher_membership_id == teacher_membership.id,
+            TeacherStudentAssignment.student_id == profile.id,
+            TeacherStudentAssignment.is_active.is_(True),
+        )) is not None
+    if not allowed:
+        deny_tenant_role_grant(db, auth.user.id, tenant_uuid, "student_year_level_update_not_permitted")
+
+    old_year_level = profile.year_level
+    profile.year_level = payload.year_level
+    add_audit_event(
+        db, "student_year_level_changed", "student_profile",
+        actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=profile.id,
+        reason=f"year_level:{old_year_level}->{payload.year_level}",
+    )
+    db.commit()
+    return {
+        "tenant_id": str(tenant_uuid), "student_user_id": str(student_user_id),
+        "year_level": profile.year_level,
+    }
 
 
 @app.get("/api/v1/tenants/{tenant_id}/accounts/{parent_user_id}/guardian-links")

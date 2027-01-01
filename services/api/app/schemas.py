@@ -166,6 +166,7 @@ class TenantAccountSummary(BaseModel):
     last_name: str
     email: str | None
     role_codes: list[str]
+    year_level: int | None = Field(default=None, ge=1, le=12)
     is_active: bool
     archived_at: datetime | None = None
     linked_accounts: list[str] = Field(default_factory=list)
@@ -216,6 +217,10 @@ class UpdateManagedAccountRequest(BaseModel):
         if self.new_password is None and self.password_confirmation is not None:
             raise ValueError("Password confirmation requires a new password")
         return self
+
+
+class UpdateStudentYearLevelRequest(BaseModel):
+    year_level: int = Field(ge=1, le=12)
 
 
 class GuardianLinkRequest(BaseModel):

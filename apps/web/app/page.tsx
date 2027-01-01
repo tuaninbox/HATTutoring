@@ -5,6 +5,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { FeedbackToast } from "./FeedbackToast";
 
 type Membership = { tenant_id: string; tenant_name: string; roles: string[] };
+type StudentYearLevelEntry = { tenant_id: string; tenant_name: string; student_user_id: string; username: string; year_level: number | null };
 type CurrentUser = {
   user_id: string;
   username: string;
@@ -19,7 +20,7 @@ type Tenant = { id: string; name: string; slug: string; archive_retention_days?:
 type AdminAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; is_active: boolean; archived_at: string | null; platform_roles: string[]; memberships: Membership[]; linked_accounts: string[] };
 type AdminArchive = { archive_id: string; user_id: string | null; username: string | null; archived_at: string; purge_after: string };
 type Section = "overview" | "accounts" | "administration" | "settings";
-type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; is_active: boolean; archived_at: string | null; linked_accounts: string[] };
+type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; is_active: boolean; archived_at: string | null; linked_accounts: string[] };
 type TenantAccountTable = { items: TenantAccount[]; total: number; offset: number; limit: number };
 type AccountRow = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; organization_name: string; linked_accounts: string[]; is_active: boolean; archived_at: string | null };
 type AccountColumnKey = "username" | "first_name" | "last_name" | "email" | "roles" | "organization" | "linked_accounts" | "status";
@@ -170,6 +171,8 @@ export default function Home() {
   const [emailDraft, setEmailDraft] = useState("");
   const [profileFirstName, setProfileFirstName] = useState("");
   const [profileLastName, setProfileLastName] = useState("");
+  const [yearLevelEntries, setYearLevelEntries] = useState<StudentYearLevelEntry[]>([]);
+  const [yearLevelDrafts, setYearLevelDrafts] = useState<Record<string, string>>({});
   const [emailCurrentPassword, setEmailCurrentPassword] = useState("");
   const [passwordCurrentPassword, setPasswordCurrentPassword] = useState("");
   const [newAccountPassword, setNewAccountPassword] = useState("");
@@ -266,6 +269,15 @@ export default function Home() {
         setProfileFirstName(current?.first_name ?? "");
         setProfileLastName(current?.last_name ?? "");
         setTimezoneDraft(current?.timezone ?? "UTC");
+        if (current) {
+          const yearResponse = await fetch("/api/v1/auth/account/year-levels", { cache: "no-store" });
+          if (!yearResponse.ok) throw new Error(await readError(yearResponse));
+          const entries = await yearResponse.json() as StudentYearLevelEntry[];
+          if (active) {
+            setYearLevelEntries(entries);
+            setYearLevelDrafts(Object.fromEntries(entries.map((entry) => [`${entry.tenant_id}:${entry.student_user_id}`, entry.year_level === null ? "" : String(entry.year_level)])));
+          }
+        }
         const token = await getCsrfToken();
         if (active) setCsrfToken(token);
       } catch (cause) {
@@ -534,6 +546,32 @@ export default function Home() {
       setNotice("Account name updated.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Account name update failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveStudentYearLevel(entry: StudentYearLevelEntry) {
+    const key = `${entry.tenant_id}:${entry.student_user_id}`;
+    const value = Number(yearLevelDrafts[key]);
+    if (!Number.isInteger(value) || value < 1 || value > 12) {
+      setError("Choose a year level from Year 1 to Year 12.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/v1/tenants/${entry.tenant_id}/students/${entry.student_user_id}/year-level`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ year_level: value })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setYearLevelEntries((current) => current.map((item) => item.tenant_id === entry.tenant_id && item.student_user_id === entry.student_user_id ? { ...item, year_level: value } : item));
+      setNotice(`Year level saved for ${entry.username}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not update year level.");
     } finally {
       setBusy(false);
     }
@@ -857,6 +895,19 @@ export default function Home() {
               <label>Last name<input required maxLength={80} value={profileLastName} onChange={(event) => setProfileLastName(event.target.value)} /></label>
               <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Working…" : "Save name"}</button></div>
             </form>
+            {yearLevelEntries.length > 0 && <>
+              <div className="settings-divider" />
+              <div className="section-heading"><div><h2>Student year level</h2></div></div>
+              <p className="muted form-intro">Students can access questions at their year level and lower. Parents can update linked students; students can update their own level.</p>
+              {yearLevelEntries.map((entry) => {
+                const key = `${entry.tenant_id}:${entry.student_user_id}`;
+                return <form className="form-grid admin-form" key={key} onSubmit={(event) => { event.preventDefault(); void saveStudentYearLevel(entry); }}>
+                  <p className="muted">{entry.username} · {entry.tenant_name}</p>
+                  <label>Year level<select required value={yearLevelDrafts[key] ?? ""} onChange={(event) => setYearLevelDrafts((current) => ({ ...current, [key]: event.target.value }))}><option value="">Choose year level</option>{Array.from({ length: 12 }, (_, index) => index + 1).map((level) => <option value={level} key={level}>Year {level}</option>)}</select></label>
+                  <div className="form-actions"><button className="button" type="submit" disabled={busy}>{busy ? "Saving…" : "Save year level"}</button></div>
+                </form>;
+              })}
+            </>}
             <div className="settings-divider" />
             <div className="section-heading"><div><h2>Email address</h2></div></div>
             <p className="muted form-intro">Confirm your current password before changing your email.</p>

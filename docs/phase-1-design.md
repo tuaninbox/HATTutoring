@@ -5,7 +5,7 @@ Scope: system architecture, security design and threat assessment, database ERD,
 
 ## 1. Scope and assumptions
 
-Phase 1 covers design for the full initial product, including the later implementation phases in `development-process.md`. The first release is a self-hosted Docker Compose deployment with Next.js 15, Python 3.12+/FastAPI, PostgreSQL, and OpenAI. It supports pasted text questions and Year 1–12 profiles. Image/PDF upload, OCR, OIDC, MFA, and cloud deployment are extension points, not Phase 1 implementation.
+Phase 1 covers design for the full initial product, including the later implementation phases in `development-process.md`. The first release is a self-hosted Docker Compose deployment with Next.js 15, Python 3.12+/FastAPI, PostgreSQL, and OpenAI. Tutoring content supports Australian Curriculum Year 1–12 profiles and the prompt/example file formats specified in Product Requirements. OIDC, MFA, and cloud deployment are extension points, not Phase 1 implementation.
 
 Requirements and assumptions used in this proposal:
 
@@ -216,13 +216,14 @@ erDiagram
 - `TenantMembership`: user-to-tenant membership and status. Tenant roles are granted through the membership and cannot be inferred from client input.
 - `Role`, `Permission`, `RolePermission`, `TenantRoleGrant`, `PlatformRoleGrant`: explicit permission catalog and role grants. `Admin` is a platform-scoped role; `Operator`, `Teacher`, `Parent`, and `Student` are tenant-scoped. Role changes are audited.
 - `ExternalIdentity`: unique `(provider, subject)` mapping to a user. Email is an attribute, not an external identity key. Account linking requires an authenticated, verified flow.
-- `Teacher`, `Parent`, `Student`: tenant-scoped profile records linked to a global `User`. A user can have more than one tenant profile. `Student` includes year level and minimal learning settings.
+- `Teacher`, `Parent`, `Student`: tenant-scoped profile records linked to a global `User`. A user can have more than one tenant profile. `Student` includes an optional Year 1–12 level until set, and minimal learning settings. Without a year level, the student cannot access year-tagged questions.
 - `Class`, `TeacherClass`, `ClassStudent`: tenant-scoped assignment/enrollment. Enforce tenant consistency on all references; direct teacher-to-student assignment remains optional.
 - `ParentStudent`: guardian-to-child link within a tenant, with status, relationship type if required, and provenance/approval metadata. Do not expose private family details to teachers.
 - `AuthSession`: hashed session identifier, user, active tenant where selected, created/last-seen/expiry/revocation, rotation linkage, and limited security metadata. Never persist raw cookie value.
 - `PreAuthChallenge`: hashed one-use challenge, issue/expiry/consumed timestamps and rate-limit context. Expire after five minutes; never persist the raw cookie or CSRF token.
 - `QuestionSet`: tenant, author, optional saved source sample, subject/topic/objective, year/difficulty, generation status, archive metadata, and timestamps. Source sample text is discarded after generation unless explicitly saved; any saved prompt/question text is archived with its tenant data.
 - `Question`: set, order, prompt, answer type, options/answer key/rubric and validated metadata. Restrict answer-key access to appropriate server operations.
+- `QuestionYearLevel`: associates a question with one or two Year 1–12 levels; enforce uniqueness per question/year and a maximum of two associated levels in the write service and database transaction.
 - `SetAssignment`: set assigned to a class or student, due/state metadata. Enforce exactly one target type per row.
 - `PracticeSession`: student, assigned set or practice context, start/end and state.
 - `StudentAnswer`: student, question, session, submitted answer, correctness/evaluation status, misconception category, attempt/time metadata. Do not use grades as the only learning signal.
@@ -256,6 +257,7 @@ Base path: `/api/v1`. JSON request/response bodies use snake_case. IDs are opaqu
 | `GET /tenants/{tenant_id}/accounts/{parent_user_id}/guardian-links` | Admin; assigned Operator | Lists linked Student account IDs, usernames, and link IDs for the selected Parent account. |
 | `DELETE /tenants/{tenant_id}/guardian-links/{link_id}` | Admin; assigned Operator | Revokes the selected Parent/Student link and records an audit event; does not change either account's role. |
 | `POST /tenants/{tenant_id}/students` | Admin; assigned Operator | Creates the Student login, tenant membership, student profile, guardian link to an existing Parent, and Student role atomically after the same attestation; audits account and link creation. |
+| `PATCH /tenants/{tenant_id}/students/{student_user_id}/year-level` | Admin; assigned Operator; assigned Teacher; linked Parent; Student self | Changes a Student profile's Year 1–12 level. Parents require an active guardian link; Teachers require an active student assignment; Students may change only their own profile. Audits actor and old/new levels. |
 | `PATCH /admin/accounts/{user_id}` | Admin | Updates username, first/last names, email, and an optionally confirmed password, including accounts without tenant membership; audits the change and revokes other target sessions after password changes. |
 | `POST /tenants/{tenant_id}/memberships` | Admin; assigned Operator; Teacher for eligible Parent/Student targets | Creates a membership with one allowed tenant role. Existing account roles are read-only; a request that changes an existing role is rejected. |
 | `GET /tenants/{tenant_id}/users` | Admin; Operator within assigned tenant | Minimal account/role listing for account management; never returns learning records. |
@@ -266,13 +268,13 @@ Base path: `/api/v1`. JSON request/response bodies use snake_case. IDs are opaqu
 | `POST /tenants/{tenant_id}/users/{user_id}/archive` | Account owner, verified Parent for linked child, Admin, or assigned Operator | Immediately revokes sessions and archives account-associated tenant data. |
 | `POST /tenants/{tenant_id}/users/{user_id}/restore` | Admin or assigned Operator; verified Parent for linked child where policy allows | Restores an archive only within its retention window and tenant scope; audit the action. |
 | `GET /tenants/{tenant_id}/classes` / `POST /tenants/{tenant_id}/classes` | Teacher scoped / Admin or Operator as defined | List assigned classes or create a class in the authorized tenant; no unrelated classes. |
-| `POST /tenants/{tenant_id}/question-sets/analyze` | Teacher | Analyze pasted sample; returns subject/topic/subtopic, objective, skills, suggested year/difficulty. Does not persist unless approved in create flow. |
-| `POST /tenants/{tenant_id}/question-sets` | Teacher | Create set and generate requested count (bounded 1–20); returns set, questions, generation status. |
-| `GET /tenants/{tenant_id}/question-sets/{set_id}` | Author/assigned teacher; student only when assigned and in practice context | Returns fields allowed to caller; never leaks answer keys to student before appropriate point. |
+| `POST /tenants/{tenant_id}/question-sets/analyze` | Teacher | Analyze prompt and optional validated sample file; returns subject/topic/subtopic, objective, skills, suggested year/difficulty. Does not persist unless approved in create flow. |
+| `POST /tenants/{tenant_id}/question-sets` | Teacher | Create set and generate requested count (bounded 1–20); each question has one or two year tags; returns set, questions, generation status. |
+| `GET /tenants/{tenant_id}/question-sets/{set_id}` | Author/assigned teacher; student only when assigned and in practice context | Returns fields allowed to caller; student visibility is also limited to questions tagged for their year level or lower; never leaks answer keys to student before appropriate point. |
 | `POST /tenants/{tenant_id}/question-sets/{set_id}/assignments` | Author/authorized teacher | Assign to own tenant class or permitted student; relationship checked on every target. |
 | `GET /tenants/{tenant_id}/assignments` | Teacher/Student, scoped | Teacher sees own assignment scope; student sees own assignments. |
 | `POST /tenants/{tenant_id}/practice-sessions` | Student | Starts practice for an assigned set or permitted practice context in the active tenant. |
-| `POST /tenants/{tenant_id}/practice-sessions/{session_id}/answers` | Owning student | Submit typed answer; returns correctness/feedback and misconception-aware response. Idempotency key recommended for retries. |
+| `POST /tenants/{tenant_id}/practice-sessions/{session_id}/answers` | Owning student | Submit typed answer only for a question available at the student's year level or lower; returns correctness/feedback and misconception-aware response. Idempotency key recommended for retries. |
 | `POST /tenants/{tenant_id}/answers/{answer_id}/hints` | Owning student | Request next progressive hint; bounded sequence and rate. Hint 1 cannot reveal full answer. |
 | `POST /tenants/{tenant_id}/answers/{answer_id}/explanation` | Owning student; scoped teacher/parent read separately | Generate/retrieve age-appropriate explanation; response schema and safety validation applied. |
 | `GET /tenants/{tenant_id}/students/{student_id}/progress` | Student self; linked parent; assigned teacher | Relationship-scoped summary; response fields differ by role, with no family-private data to teachers. |

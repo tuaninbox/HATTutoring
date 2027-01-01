@@ -150,6 +150,12 @@ Capabilities:
 - At the end of the archive period, permanently delete or irreversibly anonymize archived records according to the approved retention policy.
 - Archived data must not be used for AI requests, dashboards, or routine account access. Access to restore an archive is tenant-scoped, authorized, and audited.
 
+## Student Year Level and Question Access
+
+Store a student's year level on the student's organization-specific profile, using Australian Curriculum Year 1 through Year 12. A student may have a different profile in another organization. Admins may update it within their account-management scope; Operators within assigned organizations; Teachers for students assigned to them; Parents for their actively linked children; and Students for their own profile. Audit every change with actor, student, organization, old value, and new value. A missing year level blocks access to year-tagged learning content and should prompt an authorized user to set it.
+
+Every question is tagged with one or two Australian Curriculum year levels, never more than two. Students may view and answer a question when at least one of its tagged year levels is equal to or lower than the student's current year level. They must not be able to discover or access questions tagged only above their level, including through direct API requests, search, generated sets, lessons, exercises, or tests. Apply this rule server-side to both reads and submissions. A question shared between year levels remains one question record with both year tags.
+
 ## Lesson and Question Generation
 
 Teachers can request a generated lesson or question bank using a prompt with or without an example. An example may be entered as text or uploaded as an image, PDF, Word document, Excel workbook, or CSV file. The AI uses the supplied example to create similar material that assesses the same skill and objective without reproducing the example. Validate and extract supported file content before sending it to the AI.
