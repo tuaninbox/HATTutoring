@@ -491,6 +491,15 @@ export default function Home() {
       : learningRole === "parent"
         ? [{ key: "learning-report", label: "Reports" }]
         : [];
+  const primarySections: { key: Section; label: string }[] = [
+    ...(canManageAccounts ? [{ key: "overview" as const, label: "Overview" }, { key: "accounts" as const, label: "Accounts" }] : []),
+    ...(user?.can_manage_organizations ? [
+      { key: "organizations" as const, label: "Organizations" },
+      { key: "administration" as const, label: "Administration" },
+    ] : []),
+    ...(user?.can_view_audit ? [{ key: "audit" as const, label: "Audit" }] : []),
+    ...learningSections,
+  ];
   const allOrganizationRows = accounts
     .filter((account) => {
       const roles = [...account.platform_roles, ...account.memberships.flatMap((membership) => membership.roles)];
@@ -1327,13 +1336,9 @@ export default function Home() {
     <main className="shell">
       <header className="topbar">
         <a className="brand" href="/" aria-label="AI Tutor home"><img src="/ai-tutor-mark.svg" alt="" />AI Tutor</a>
-        {canManageAccounts && (
-          <nav className="section-nav" aria-label="Account sections">
-            <button type="button" className={section === "overview" ? "active" : ""} aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button>
-            <button type="button" className={section === "accounts" ? "active" : ""} aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>Accounts</button>
-            {user?.can_manage_organizations && <button type="button" className={section === "organizations" ? "active" : ""} aria-current={section === "organizations" ? "page" : undefined} onClick={() => setSection("organizations")}>Organizations</button>}
-            {user?.can_manage_organizations && <button type="button" className={section === "administration" ? "active" : ""} aria-current={section === "administration" ? "page" : undefined} onClick={() => setSection("administration")}>Administration</button>}
-            {user?.can_view_audit && <button type="button" className={section === "audit" ? "active" : ""} aria-current={section === "audit" ? "page" : undefined} onClick={() => setSection("audit")}>Audit</button>}
+        {user && primarySections.length > 0 && (
+          <nav className="section-nav" aria-label="Main sections">
+            {primarySections.map((item) => <button key={item.key} type="button" className={section === item.key ? "active" : ""} aria-current={section === item.key ? "page" : undefined} onClick={() => setSection(item.key)}>{item.label}</button>)}
           </nav>
         )}
         {user && (
@@ -1350,12 +1355,6 @@ export default function Home() {
           </div>
         )}
       </header>
-
-      {user && learningSections.length > 0 && (
-        <nav className="learning-nav" aria-label="Learning sections">
-          {learningSections.map((item) => <button key={item.key} type="button" className={section === item.key ? "active" : ""} aria-current={section === item.key ? "page" : undefined} onClick={() => setSection(item.key)}>{item.label}</button>)}
-        </nav>
-      )}
 
       {loading ? (
         <section className="panel status-panel" aria-live="polite">Loading your account…</section>
