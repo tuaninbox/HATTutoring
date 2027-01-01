@@ -24,7 +24,7 @@ type TenantAccountTable = { items: TenantAccount[]; total: number; offset: numbe
 type AccountRow = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; organization_name: string; linked_accounts: string[]; is_active: boolean; archived_at: string | null };
 type AccountColumnKey = "username" | "first_name" | "last_name" | "email" | "roles" | "organization" | "linked_accounts" | "status";
 type AccountSortOrder = "asc" | "desc";
-type Overview = { active_accounts_by_role: Record<string, number>; archived_accounts_by_role: Record<string, number>; organization_total: number };
+type Overview = { active_accounts_by_role: Record<string, number>; archived_accounts_by_role: Record<string, number>; organization_total: number; linked_student_accounts: string[] };
 type ApiError = { error?: { message?: string }; detail?: string };
 type ConfirmRequest = { title: string; message: string; confirmLabel: string; danger?: boolean; onConfirm: () => void };
 
@@ -176,6 +176,11 @@ export default function Home() {
   }, [columnMenuOpen, userMenuOpen]);
 
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
+  const hasOperatorRole = user?.memberships.some((membership) => membership.roles.includes("operator")) ?? false;
+  const hasTeacherRole = user?.memberships.some((membership) => membership.roles.includes("teacher")) ?? false;
+  const hasParentRole = user?.memberships.some((membership) => membership.roles.includes("parent")) ?? false;
+  const hasStudentRole = user?.memberships.some((membership) => membership.roles.includes("student")) ?? false;
+  const overviewAudience = isAdmin ? "admin" : hasOperatorRole ? "operator" : hasTeacherRole ? "teacher" : hasParentRole ? "parent" : hasStudentRole ? "student" : "none";
   const canManageAccounts = isAdmin || Boolean(user?.memberships.some((membership) => membership.roles.includes("operator") || membership.roles.includes("teacher")));
   const selectedTenantRoles = user?.memberships.find((membership) => membership.tenant_id === membershipTenantId)?.roles ?? [];
   const canArchiveOrDeleteAccounts = isAdmin || selectedTenantRoles.includes("operator");
@@ -768,11 +773,10 @@ export default function Home() {
             </section>
           )}
           <section className="panel overview-panel" hidden={section !== "overview"}>
-            <h2>Account and organization totals</h2>
-            {!overview ? <p className="muted">Loading totals…</p> : (
+            {overviewAudience === "admin" || overviewAudience === "operator" ? (
               <>
-                <p className="overview-org-total"><strong>{overview.organization_total}</strong> organizations in your scope{tenants.length > 0 && <span className="overview-org-names">: {tenants.map((tenant) => tenant.name).join(", ")}</span>}</p>
-                <div className="role-summary-grid">
+                <h2>Account summary</h2>
+                {!overview ? <p className="muted">Loading account totals…</p> : <div className="role-summary-grid">
                   {["admin", "operator", "teacher", "parent", "student"].map((role) => (
                     <article className="role-summary-card" key={role}>
                       <h3>{role[0].toUpperCase() + role.slice(1)}</h3>
@@ -780,9 +784,42 @@ export default function Home() {
                       <p><strong>{overview.archived_accounts_by_role[role] ?? 0}</strong> archived</p>
                     </article>
                   ))}
+                </div>}
+              </>
+            ) : overviewAudience === "teacher" ? (
+              <>
+                <section>
+                  <h2>Account summary in your scope</h2>
+                  {!overview ? <p className="muted">Loading account totals…</p> : <div className="role-summary-grid">
+                    {["parent", "student"].map((role) => <article className="role-summary-card" key={role}>
+                      <h3>{role[0].toUpperCase() + role.slice(1)} accounts</h3>
+                      <p><strong>{overview.active_accounts_by_role[role] ?? 0}</strong> active</p>
+                      <p><strong>{overview.archived_accounts_by_role[role] ?? 0}</strong> archived</p>
+                    </article>)}
+                  </div>}
+                </section>
+                <div className="overview-learning-grid">
+                  <section className="overview-learning-card"><h2>Available tests and exercises</h2><p className="muted">No test or exercise data is available yet.</p></section>
+                  <section className="overview-learning-card"><h2>Student results and work</h2><p className="muted">No student result or work data is available yet.</p></section>
                 </div>
               </>
-            )}
+            ) : overviewAudience === "parent" ? (
+              <>
+                <section>
+                  <h2>Linked student accounts</h2>
+                  {!overview ? <p className="muted">Loading linked students…</p> : overview.linked_student_accounts.length ? <ul className="overview-linked-students">{overview.linked_student_accounts.map((student) => <li key={student}>{student}</li>)}</ul> : <p className="muted">You do not have any linked student accounts.</p>}
+                </section>
+                <div className="overview-learning-grid">
+                  <section className="overview-learning-card"><h2>Available tests and exercises</h2><p className="muted">No test or exercise data is available yet.</p></section>
+                  <section className="overview-learning-card"><h2>Linked students’ results and work</h2><p className="muted">No student result or work data is available yet.</p></section>
+                </div>
+              </>
+            ) : overviewAudience === "student" ? (
+              <div className="overview-learning-grid">
+                <section className="overview-learning-card"><h2>Available tests and exercises</h2><p className="muted">No test or exercise data is available yet.</p></section>
+                <section className="overview-learning-card"><h2>Your results and work</h2><p className="muted">No result or work data is available yet.</p></section>
+              </div>
+            ) : <p className="muted">There is no overview information available for your account.</p>}
           </section>
 
           <section className="panel account-settings" hidden={section !== "settings"}>

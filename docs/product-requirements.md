@@ -18,13 +18,15 @@ The application must support multiple tenant organizations within a deployment. 
 
 Admin, Operator, and Teacher pages use the same primary navigation, in this order: **Overview**, **Accounts**, **Organizations**, on the same top-bar line as the AI Tutor brand and signed-in account menu. Navigation text is two pixels larger than its previous size. Parent and Student pages show the role-specific welcome section without staff account-management navigation. The top-right signed-in user menu remains available to every role and uses a chevron icon. Pages do not use eyebrow headers. Navigation visibility never grants access by itself; FastAPI continues to authorize every data request and action.
 
-The Overview presents a concise summary of:
+Overview content is determined by the signed-in role and stays inside that role's authorized scope:
 
-- Active account totals by role: Admin, Operator, Teacher, Parent, and Student.
-- Archived account totals by role.
-- Total organizations in the user's authorized scope.
+- Admins see account totals only, across the deployment.
+- Operators see account totals only for the organizations they operate.
+- Teachers see Parent and Student account totals for their assigned students and those students' linked guardians. They also see available tests/exercises and assigned students' results/work.
+- Parents see their linked student accounts, available tests/exercises for those students, and those linked students' results/work.
+- Students see available tests/exercises assigned to them and only their own results/work. They do not see account totals.
 
-Counts are calculated from distinct accounts within the selected, authorized scope. An account with more than one role may count once in each applicable role total. Admins see deployment-wide totals; Operators see their assigned organizations; Teachers see only Parent and Student accounts within their tenant; Parents and Students see only their own account totals. Organization totals follow the same tenant visibility rules. Archived-role totals use each account's roles at the time it was archived.
+Account totals use distinct accounts within scope, and archived totals use role assignments recorded at archive time. Do not show organization totals in Overview. Learning summaries must be authorized server-side on each request; a user must never gain access to learning records through client-side filtering. When no tests, exercises, results, or work are available, show a clear empty state instead of invented totals or sample records.
 
 These navigation and Overview rules apply to all future UI work. Any change that adds or changes a signed-in page must preserve this shell and these role-scoped summary rules, and update the design documentation when the rules change.
 

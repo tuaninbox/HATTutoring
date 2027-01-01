@@ -26,6 +26,7 @@ from app.models import (
     Role,
     RolePermission,
     StudentProfile,
+    TeacherStudentAssignment,
     Tenant,
     TenantMembership,
     TenantRoleGrant,
@@ -385,19 +386,75 @@ def get_overview(
                 role_user_ids.update(tenant_role_user_ids(db, tenant_id, role_code))
                 continue
             actor_roles = get_tenant_role_codes(db, auth.user.id, tenant_id)
-            if "operator" in actor_roles or (
-                "teacher" in actor_roles and role_code in {"parent", "student"}
-            ):
+            if "operator" in actor_roles:
                 role_user_ids.update(tenant_role_user_ids(db, tenant_id, role_code))
+            elif "teacher" in actor_roles and role_code in {"parent", "student"}:
+                assigned_student_ids = set(db.scalars(
+                    select(StudentProfile.user_id)
+                    .join(TeacherStudentAssignment, TeacherStudentAssignment.student_id == StudentProfile.id)
+                    .join(TenantMembership, TenantMembership.id == TeacherStudentAssignment.teacher_membership_id)
+                    .where(
+                        TeacherStudentAssignment.tenant_id == tenant_id,
+                        TeacherStudentAssignment.is_active.is_(True),
+                        TenantMembership.user_id == auth.user.id,
+                        TenantMembership.status == "active",
+                    )
+                ))
+                if role_code == "student":
+                    scoped_ids = assigned_student_ids
+                elif assigned_student_ids:
+                    scoped_ids = set(db.scalars(
+                        select(TenantMembership.user_id)
+                        .join(ParentStudentLink, ParentStudentLink.parent_membership_id == TenantMembership.id)
+                        .join(StudentProfile, StudentProfile.id == ParentStudentLink.student_id)
+                        .where(
+                            ParentStudentLink.tenant_id == tenant_id,
+                            ParentStudentLink.status == "active",
+                            StudentProfile.user_id.in_(assigned_student_ids),
+                            TenantMembership.status == "active",
+                        )
+                    ))
+                else:
+                    scoped_ids = set()
+                role_user_ids.update(tenant_role_user_ids(db, tenant_id, role_code) & scoped_ids)
             elif role_code in actor_roles and role_code in {"parent", "student"}:
                 role_user_ids.add(auth.user.id)
         active_counts[role_code] = count_users_by_status(db, role_user_ids, archived=False)
         archived_counts[role_code] = count_users_by_status(db, role_user_ids, archived=True)
     organization_total = len(set(tenant_ids))
+    linked_student_accounts: set[str] = set()
+    if any("parent" in get_tenant_role_codes(db, auth.user.id, tenant_id) for tenant_id in tenant_ids):
+        rows = db.execute(
+            select(User.username)
+            .join(StudentProfile, StudentProfile.user_id == User.id)
+            .join(ParentStudentLink, ParentStudentLink.student_id == StudentProfile.id)
+            .join(TenantMembership, TenantMembership.id == ParentStudentLink.parent_membership_id)
+            .where(
+                TenantMembership.user_id == auth.user.id,
+                ParentStudentLink.tenant_id.in_(tenant_ids),
+                ParentStudentLink.status == "active",
+                User.is_active.is_(True),
+                User.archived_at.is_(None),
+            )
+        ).all()
+        linked_student_accounts.update(username for (username,) in rows)
+
+    has_account_summary_access = is_admin or any(
+        get_tenant_role_codes(db, auth.user.id, tenant_id) & {"operator", "teacher"}
+        for tenant_id in tenant_ids
+    )
+    if not has_account_summary_access:
+        active_counts = dict.fromkeys(roles, 0)
+        archived_counts = dict.fromkeys(roles, 0)
+        organization_total = 0
+    if not any("parent" in get_tenant_role_codes(db, auth.user.id, tenant_id) for tenant_id in tenant_ids):
+        linked_student_accounts.clear()
+
     return OverviewResponse(
         active_accounts_by_role=active_counts,
         archived_accounts_by_role=archived_counts,
         organization_total=organization_total,
+        linked_student_accounts=sorted(linked_student_accounts, key=str.casefold),
     )
 
 

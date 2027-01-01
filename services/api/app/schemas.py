@@ -344,6 +344,7 @@ class OverviewResponse(BaseModel):
     active_accounts_by_role: dict[str, int]
     archived_accounts_by_role: dict[str, int]
     organization_total: int
+    linked_student_accounts: list[str] = Field(default_factory=list)
 
 
 class UpdateTimezoneRequest(BaseModel):

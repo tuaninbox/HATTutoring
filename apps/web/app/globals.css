@@ -106,6 +106,12 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .role-summary-card h3 { margin: 0 0 11px; color: var(--ink); font-size: 14px; }
 .role-summary-card p { margin: 5px 0; color: var(--muted); font-size: 15px; }
 .role-summary-card p strong { color: var(--ink); font-size: 16px; }
+.overview-learning-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 20px; }
+.overview-learning-card { min-height: 116px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: #fbfdfb; }
+.overview-learning-card h2 { margin-bottom: 12px; }
+.overview-learning-card p:last-child { margin-bottom: 0; }
+.overview-linked-students { margin: 12px 0 0; padding-left: 22px; }
+.overview-linked-students li + li { margin-top: 6px; }
 .overview-memberships { margin-top: 25px; }
 .table-scroll { width: 100%; overflow-x: auto; margin: 18px 0; }
 .data-table { width: 100%; min-width: 700px; border-collapse: collapse; text-align: left; }
