@@ -102,7 +102,9 @@ Capabilities:
 - Paste sample questions
 - Generate similar questions
 - Assign question sets
-- View educational progress and submitted answers only for students or classes assigned to the teacher.
+- Use the tutoring navigation sections **Learn**, **Exercise**, and **Test**. Learn presents lessons; Exercise supports practice; Test presents an assessment.
+- View curriculum-based educational progress and submitted answers only for students or classes assigned to the teacher.
+- View student learning reports with curriculum-focused, nontechnical details for the teacher's assigned scope.
 - View learning information needed to support instruction, not private parent or family information or unrelated account details.
 
 ### Parent
@@ -113,6 +115,7 @@ Capabilities:
 - View and edit their own account only. Changing email or password requires their current password.
 - Create or access accounts only for their own verified, linked child or children.
 - View the progress, strengths, weaknesses, and explanations of their own linked child or children only.
+- View nontechnical curriculum reports about their own linked child or children only.
 - Not view other students' or families' information.
 
 ### Student
@@ -130,6 +133,8 @@ Capabilities:
 - View explanations
 - Track their own progress only.
 - Practice questions and view their own results only.
+- Use the tutoring navigation sections **Learn**, **Exercise**, and **Test**. Learn presents lessons; Exercise supports practice; Test presents an assessment.
+- View only their own curriculum-based results and progress, including lesson, exercise, and test work they completed.
 
 ## Account Access
 
@@ -145,26 +150,15 @@ Capabilities:
 - At the end of the archive period, permanently delete or irreversibly anonymize archived records according to the approved retention policy.
 - Archived data must not be used for AI requests, dashboards, or routine account access. Access to restore an archive is tenant-scoped, authorized, and audited.
 
-## Question Input
+## Lesson and Question Generation
 
-### Phase 1
+Teachers can request a generated lesson or question bank using a prompt with or without an example. An example may be entered as text or uploaded as an image, PDF, Word document, Excel workbook, or CSV file. The AI uses the supplied example to create similar material that assesses the same skill and objective without reproducing the example. Validate and extract supported file content before sending it to the AI.
 
-Support pasting text questions, such as:
-
-- Math: "What is 27 × 6?"
-- English: "Read the passage and answer the questions."
-
-### Future Support
-
-- Image upload
-- PDF upload
-- OCR processing
-
-Design the architecture to support this future expansion.
+Lessons, exercises, and tests are aligned to the student's Australian Curriculum year level. Generation requests can specify subject, year level, topic, objective, difficulty, and requested item count.
 
 ## Question Generation Requirements
 
-When a teacher enters a sample question, the AI must analyze:
+When an authorized teacher requests generated content, the AI must analyze the prompt and any supplied example to identify:
 
 - Subject
 - Topic
@@ -173,7 +167,7 @@ When a teacher enters a sample question, the AI must analyze:
 - Required skills
 - Educational objective
 
-For example, for "What is 27 × 6?", the system should identify Math, Multiplication, a suitable difficulty (such as Year 4), and the learning objective "Multiply two numbers."
+For example, for "What is 27 × 6?", the system should identify Math, Multiplication, a suitable Australian Curriculum year level (such as Year 4), and the learning objective "Multiply two numbers."
 
 Generate questions that:
 
@@ -181,7 +175,7 @@ Generate questions that:
 - Assess the same learning objective.
 - Use a different question from the original; do not copy it.
 
-Teachers can specify:
+Authorized content authors can specify:
 
 - Number of questions (for example, 5, 10, or 20)
 - Year level
@@ -189,7 +183,7 @@ Teachers can specify:
 
 ## Supported Subjects
 
-Design for extensibility to future subjects.
+Provide Math, English, Chemistry, and Physics, aligned to the student's Australian Curriculum year level. For younger year levels where Chemistry and Physics are taught together, present the subject as **Science**. The subject label follows the selected year-level curriculum rather than relying only on the student's age.
 
 ### Math
 
@@ -211,6 +205,8 @@ Design for extensibility to future subjects.
 ## Student Experience
 
 For each question, display the question and an answer input.
+
+Every lesson, exercise, and test question and answer supports feedback from the student, the student's linked Parent, and the assigned Teacher, each within their authorized scope. Feedback is stored with the relevant content and answer context for review by a Teacher or an AI-assisted content-quality workflow. Feedback does not silently alter a published lesson, question, answer key, or rubric; an authorized review must approve a correction or improvement.
 
 Available actions:
 
@@ -300,6 +296,8 @@ Adjust difficulty automatically:
 - A first-attempt incorrect answer resets the correct streak; a first-attempt correct answer resets the incorrect streak. Answers submitted after a hint, and `uncertain` evaluations, do not change either streak. They may still contribute to progress and mastery records under the documented mastery calculation.
 - Do not change difficulty when a topic is already at the relevant scale boundary.
 
+Maintain a separate question-type familiarity rating for each student and question type (for example, equivalent fractions), bounded from 0 to 10. It describes demonstrated knowledge, not a percentage-correct score for one exact prompt. Start unseen question types at 5. For a confidently graded answer, raise the rating by 1 for correct and lower it by 1 for incorrect, clamping at 0 and 10. Do not update it for hinted, uncertain, or partial-credit answers. A low score means the student has not demonstrated the skill and makes that type more likely to appear later. Correct answers raise the score and reduce its future frequency; incorrect answers lower it and increase its future frequency. A high score does not remove the type completely: include it occasionally for review. This rating controls question selection frequency; it does not replace the five-level difficulty or topic mastery state above.
+
 Track mastery levels. Topics should move between:
 
 - Learning
@@ -320,6 +318,7 @@ Show:
 - Recent activity
 - Performance trends
 - Suggested practice areas
+- Curriculum progress and results from the linked child's lessons, exercises, and tests
 
 Provide charts and visualizations.
 
@@ -332,6 +331,7 @@ Show:
 - Student progress
 - Weak topics across students
 - Most common mistakes
+- Curriculum progress and question-type strengths/needs for assigned students and classes
 
 ## Student Dashboard
 
@@ -344,3 +344,24 @@ Show:
 - Learning streak
 - Topics mastered
 - Areas to improve
+- Results from the student's completed lessons, exercises, and tests
+- Question types they have demonstrated well and types recommended for more practice or occasional review
+
+## Learning Reports, Feedback, and Content Permissions
+
+Learning reports are curriculum-focused and omit technical audit details:
+
+- Teachers see nontechnical learning reports for students and classes assigned to them.
+- Parents see nontechnical learning reports only for their linked children.
+- Students see only results and work from their own lessons, exercises, and tests.
+- Admins and Operators use the separate technical audit trail defined in the Security Requirements; it is not a student learning report.
+
+Each lesson, exercise, and test question and answer supports feedback from the student, linked Parent, and assigned Teacher within their authorized scope. Store feedback with the related content/answer and its author so a Teacher or AI-assisted review can identify corrections and improvements. AI recommendations do not silently change published content, answer keys, or rubrics; an authorized review approves changes.
+
+Export permissions are stored per Parent/Student account and are visible only in staff account-management views for Admins, Operators, and Teachers. Enforce tenant and student scope on the server:
+
+- Teachers and Operators may export questions and lessons they are authorized to access as CSV, PDF, or Word documents.
+- A Parent or Student may export an exercise to PDF only when the account's export permission is enabled.
+- A separate copy permission controls whether a Parent or Student may use ordinary copy functions on learning content.
+
+When copy permission is off, apply best-effort browser controls such as disabling text selection and intercepting common copy keyboard shortcuts and context-menu copying. When the browser window loses focus or the document becomes hidden, cover protected content with a masking overlay and reveal it again when focus returns. These controls cannot reliably prevent operating-system or browser screenshots or other capture methods; do not represent them as complete copy protection.

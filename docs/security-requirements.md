@@ -81,7 +81,7 @@ Protect against SSRF attacks with:
 - Cloud metadata endpoint blocking
 - Validation of all outbound requests
 
-This applies to future PDF processing, image processing, and file uploads.
+Apply these controls to current tutoring sample-file processing and any outbound URL retrieval.
 
 ## XML External Entity (XXE)
 
@@ -92,21 +92,23 @@ Protect against XXE attacks by:
 - Using secure XML parsers
 - Rejecting dangerous XML payloads
 
-This applies to future document uploads and third-party integrations.
+Apply these controls to current uploaded document parsing and any XML-based third-party integration.
 
 ## File Upload Security
 
-Future image and PDF upload capabilities must include:
+Image, PDF, Word, Excel, and CSV inputs must include:
 
 - File type validation
 - MIME validation
 - Magic byte validation
 - File size limits
 - A malware-scanning integration point
+- Isolated parsing and conversion for document/spreadsheet formats; reject macros and active content
 - Storage isolation
 - Randomized filenames
+- Prompt-injection screening and treating extracted file content as untrusted input to the AI
 
-Reject executable content.
+Reject executable content, macro-enabled documents, encrypted files that cannot be scanned, and unsupported archive/container formats. Enforce strict per-format size, page, sheet, row, and extraction limits before processing.
 
 ## Authentication Security
 
@@ -190,16 +192,15 @@ Protect against abuse and cost overruns.
 
 ## Audit Logging
 
-Log:
+Record security-relevant and application activity in an append-oriented audit trail, including:
 
-- Authentication events
-- Authorization failures
-- Tenant creation, membership changes, account archive/restore/purge, and role changes
-- Question generation requests
-- AI interactions
-- Administrative actions
+- Authentication events, authorization failures, account and membership lifecycle changes, role changes, and administrative actions.
+- API and page-access events, including the acting username/account, requested route or page, a sanitized referrer, client IP address, UTC date/time, outcome/status, and technical error category or latency where applicable.
+- Question/lesson generation and AI operation metadata without recording the student's question text, submitted answer, prompt body, response body, or other learning content in the technical trail.
 
-Logs must not contain passwords, secrets, or sensitive personal data.
+Protect the audit trail as sensitive personal data because it includes usernames, IP addresses, and activity history. Never record passwords, session/CSRF tokens, secrets, raw request or response bodies, answer keys, or student answers in technical logs. Strip query strings and fragments from recorded referrers and URLs.
+
+Expose the full technical audit trail to Platform Admins across the deployment and to Operators only within their assigned tenant scope, with per-actor/per-user history searchable only inside that scope. Teachers, Parents, and Students do not receive technical audit details; they use the separate curriculum-focused learning reports, each limited to assigned students, linked children, or the student's own work respectively. Technical audit visibility must not grant access to student learning content. Enforce these scopes in the API, audit every audit-trail query, and define retention, deletion, and export controls for audit data before production.
 
 ## Secure Error Handling
 
