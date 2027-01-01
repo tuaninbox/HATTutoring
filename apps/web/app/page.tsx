@@ -26,7 +26,7 @@ type AuditEvent = { id: string; created_at: string; actor_username: string | nul
 type AuditPage = { items: AuditEvent[]; total: number; offset: number; limit: number };
 type BackupJob = { id: string; kind: "backup" | "restore"; status: "queued" | "running" | "succeeded" | "failed" | "expired"; requested_at: string; started_at: string | null; completed_at: string | null; source_backup_id: string | null; size_bytes: number | null; message: string | null };
 type BackupAdministration = { schedule: { enabled: boolean; interval_hours: number; retention_days: number; next_backup_at: string | null }; jobs: BackupJob[] };
-type Section = "overview" | "accounts" | "audit" | "organizations" | "administration" | "settings";
+type Section = "overview" | "accounts" | "audit" | "organizations" | "administration" | "settings" | "learn" | "exercise" | "test" | "question-bank" | "learning-report";
 type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; copy_content_allowed: boolean; exercise_pdf_export_allowed: boolean; is_active: boolean; archived_at: string | null; linked_accounts: string[] };
 type TenantAccountTable = { items: TenantAccount[]; total: number; offset: number; limit: number };
 type AccountRow = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; organization_name: string; linked_accounts: string[]; is_active: boolean; archived_at: string | null };
@@ -89,6 +89,103 @@ function auditDetailsLabel(details: Record<string, unknown> | null): string | nu
     : [];
   const parts = [tableKey ? `Table: ${tableKey}` : null, changedFields.length ? `Changed: ${changedFields.join(", ")}` : null];
   return parts.filter(Boolean).join(" · ") || null;
+}
+
+type LearningRole = "teacher" | "parent" | "student";
+
+function LearningWorkspace({
+  section,
+  role,
+  organizationName,
+}: {
+  section: Section;
+  role: LearningRole;
+  organizationName: string | null;
+}) {
+  const [prompt, setPrompt] = useState("");
+  const [formMessage, setFormMessage] = useState("");
+  const [selectedFile, setSelectedFile] = useState("");
+  const title = section === "question-bank" ? "Question bank" : section === "learning-report" ? "Learning report" : section[0].toUpperCase() + section.slice(1);
+  const isLearningActivity = section === "learn" || section === "exercise" || section === "test";
+  const subjects = ["Math", "English", "Science"];
+
+  if (role === "teacher" && section === "question-bank") {
+    return (
+      <section className="panel learning-workspace" aria-labelledby="learning-page-title">
+        <div className="section-heading"><div><h1 id="learning-page-title">Generate or import a question bank</h1><p className="muted">Create curriculum-aligned material for {organizationName ?? "your organization"}.</p></div></div>
+        <div className="learning-availability" role="status"><strong>Content service not connected yet.</strong><span>These fields are ready for the workflow, but nothing will be uploaded, generated, or saved until the content API is available.</span></div>
+        <div className="learning-form-grid">
+          <form className="learning-card" onSubmit={(event) => { event.preventDefault(); setFormMessage("Generation is not connected yet. Your prompt has not been sent or saved."); }}>
+            <h2>Generate from a prompt</h2>
+            <p className="muted">Describe the skill and objective. You can include a sample question or lesson in the prompt.</p>
+            <label>Prompt<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={5} placeholder="Describe what students should learn or practise…" /></label>
+            <div className="learning-inline-fields">
+              <label>Subject<input placeholder="Math, English, or curriculum-aligned Science" /></label>
+              <label>Australian Curriculum year<select defaultValue="4">{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Year {index + 1}</option>)}</select></label>
+            </div>
+            <div className="learning-inline-fields">
+              <label>Topic<input placeholder="For example, multiplication" /></label>
+              <label>Number of questions<select defaultValue="10"><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label>
+            </div>
+            <button className="button" type="submit" disabled={!prompt.trim()}>Generate question bank</button>
+          </form>
+          <form className="learning-card" onSubmit={(event) => { event.preventDefault(); setFormMessage("Import is not connected yet. Your file has not been uploaded or saved."); }}>
+            <h2>Import a question bank</h2>
+            <p className="muted">Paste questions or choose a text, image, PDF, Word, Excel, or CSV source. Import will create a draft for review once the content service is available.</p>
+            <label>Question bank text<textarea rows={5} placeholder="Paste questions or a sample lesson (optional)" /></label>
+            <label>Source file<input type="file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv" onChange={(event) => setSelectedFile(event.target.files?.[0]?.name ?? "")} /></label>
+            {selectedFile && <p className="muted learning-file-name">Selected locally: {selectedFile}</p>}
+            <button className="button button-quiet" type="submit">Import question bank</button>
+          </form>
+        </div>
+        {formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}
+        <p className="scope-note">Use Science when the selected year curriculum groups Chemistry and Physics. Subject mapping follows the year-level curriculum.</p>
+        <p className="scope-note">Questions will be tagged for no more than two Australian Curriculum year levels. Student access must be checked by the API for their current year level and below.</p>
+      </section>
+    );
+  }
+
+  if (section === "learning-report") {
+    const reportAudience = role === "teacher" ? `all students in ${organizationName ?? "your organization"}` : role === "parent" ? "your linked students" : "your own work";
+    return (
+      <section className="panel learning-workspace" aria-labelledby="learning-page-title">
+        <div className="section-heading"><div><h1 id="learning-page-title">{role === "student" ? "My learning report" : "Student learning reports"}</h1><p className="muted">Curriculum progress and completed learning for {reportAudience}.</p></div></div>
+        <div className="learning-empty-state"><span className="learning-empty-mark" aria-hidden="true">↗</span><h2>Reports aren’t connected yet</h2><p>Learning report data will appear here when the curriculum reporting service is available. No student results or progress are being shown in this preview.</p></div>
+        <div className="learning-metric-grid" aria-label="Report areas">
+          {["Curriculum progress", "Topics mastered", "Areas to practise", "Recent lessons, exercises, and tests"].map((item) => <article className="learning-metric-card" key={item}><span>{item}</span><strong>Awaiting learning data</strong></article>)}
+        </div>
+      </section>
+    );
+  }
+
+  if (role === "student" && isLearningActivity) {
+    const descriptions: Record<string, string> = {
+      learn: "Work through lessons with explanations and feedback.",
+      exercise: "Practise skills with questions and hints.",
+      test: "Complete an assessment and review your results.",
+    };
+    return (
+      <section className="panel learning-workspace" aria-labelledby="learning-page-title">
+        <div className="section-heading"><div><h1 id="learning-page-title">{title}</h1><p className="muted">{descriptions[section]}</p></div></div>
+        <p className="learning-year-note">Your learning content follows your student profile. You can access questions for your current Australian Curriculum year level and lower; higher-year content stays unavailable.</p>
+        <h2>Subjects</h2>
+        <div className="learning-subject-grid">{subjects.map((subject) => <article className="learning-subject-card" key={subject}><strong>{subject}</strong><span>Content service not connected</span></article>)}</div>
+        <p className="scope-note">Subject labels, including Science versus Chemistry and Physics, will follow the year-level curriculum on your student profile.</p>
+        <div className="learning-empty-state compact"><h2>No {section === "learn" ? "lessons" : section === "exercise" ? "exercises" : "tests"} are available yet</h2><p>Available work will show here when learning content and assignments are connected.</p></div>
+      </section>
+    );
+  }
+
+  if (role === "teacher" && isLearningActivity) {
+    return (
+      <section className="panel learning-workspace" aria-labelledby="learning-page-title">
+        <div className="section-heading"><div><h1 id="learning-page-title">{title}</h1><p className="muted">Review and prepare curriculum material for {organizationName ?? "your organization"}.</p></div></div>
+        <div className="learning-empty-state"><h2>Learning content isn’t connected yet</h2><p>Published lessons, exercises, and tests will appear here when the content and assignment service is available.</p></div>
+      </section>
+    );
+  }
+
+  return null;
 }
 
 const ACCOUNT_COLUMNS: { key: AccountColumnKey; label: string }[] = [
@@ -290,10 +387,32 @@ export default function Home() {
   const hasTeacherRole = user?.memberships.some((membership) => membership.roles.includes("teacher")) ?? false;
   const hasParentRole = user?.memberships.some((membership) => membership.roles.includes("parent")) ?? false;
   const hasStudentRole = user?.memberships.some((membership) => membership.roles.includes("student")) ?? false;
+  const learningRole: LearningRole | null = hasTeacherRole ? "teacher" : hasStudentRole ? "student" : hasParentRole ? "parent" : null;
   const overviewAudience = isAdmin ? "admin" : hasOperatorRole ? "operator" : hasTeacherRole ? "teacher" : hasParentRole ? "parent" : hasStudentRole ? "student" : "none";
   const canManageAccounts = isAdmin || Boolean(user?.memberships.some((membership) => membership.roles.includes("operator") || membership.roles.includes("teacher")));
   const selectedTenantRoles = user?.memberships.find((membership) => membership.tenant_id === membershipTenantId)?.roles ?? [];
   const canArchiveOrDeleteAccounts = isAdmin || selectedTenantRoles.includes("operator");
+  const learningOrganization = tenants.find((tenant) => tenant.id === membershipTenantId)?.name
+    ?? user?.memberships.find((membership) => learningRole && membership.roles.includes(learningRole))?.tenant_name
+    ?? null;
+  const learningSections: { key: Section; label: string }[] = learningRole === "teacher"
+    ? [
+        { key: "learn", label: "Learn" },
+        { key: "exercise", label: "Exercise" },
+        { key: "test", label: "Test" },
+        { key: "question-bank", label: "Question bank" },
+        { key: "learning-report", label: "Reports" },
+      ]
+    : learningRole === "student"
+      ? [
+          { key: "learn", label: "Learn" },
+          { key: "exercise", label: "Exercise" },
+          { key: "test", label: "Test" },
+          { key: "learning-report", label: "My report" },
+        ]
+      : learningRole === "parent"
+        ? [{ key: "learning-report", label: "Reports" }]
+        : [];
   const allOrganizationRows = accounts
     .filter((account) => {
       const roles = [...account.platform_roles, ...account.memberships.flatMap((membership) => membership.roles)];
@@ -1154,6 +1273,12 @@ export default function Home() {
         )}
       </header>
 
+      {user && learningSections.length > 0 && (
+        <nav className="learning-nav" aria-label="Learning sections">
+          {learningSections.map((item) => <button key={item.key} type="button" className={section === item.key ? "active" : ""} aria-current={section === item.key ? "page" : undefined} onClick={() => setSection(item.key)}>{item.label}</button>)}
+        </nav>
+      )}
+
       {loading ? (
         <section className="panel status-panel" aria-live="polite">Loading your account…</section>
       ) : user ? (
@@ -1165,6 +1290,9 @@ export default function Home() {
                 <p className="muted">Your account summary and tools are organized below.</p>
               </div>
             </section>
+          )}
+          {learningRole && learningSections.some((item) => item.key === section) && (
+            <LearningWorkspace section={section} role={learningRole} organizationName={learningOrganization} />
           )}
           <section className="panel overview-panel" hidden={section !== "overview"}>
             {overviewAudience === "admin" || overviewAudience === "operator" ? (
