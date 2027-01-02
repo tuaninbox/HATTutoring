@@ -25,7 +25,7 @@ type AdminArchive = { archive_id: string; user_id: string | null; username: stri
 type AuditEvent = { id: string; created_at: string; actor_username: string | null; tenant_name: string | null; action: string; event_class: "activity" | "technical_request"; details: Record<string, unknown> | null; resource_type: string; resource_id: string | null; outcome: string; reason: string | null; request_id: string | null; method: string | null; path: string | null; referrer: string | null; client_ip: string | null; user_agent: string | null; status_code: number | null; duration_ms: number | null };
 type AuditPage = { items: AuditEvent[]; total: number; offset: number; limit: number };
 type QuestionAnalysis = { subject: "math" | "english" | "science" | "chemistry" | "physics"; topic: string; subtopic: string; learning_objective: string; required_skills: string[]; suggested_year_levels: number[]; difficulty_level: number; confidence: number };
-type GeneratedQuestion = { id: string; position: number; question_text: string; answer_type: "multiple_choice" | "short_text" | "numeric" | "true_false"; choices: string[]; answer_key: string; explanation: string; year_levels: number[]; difficulty_level: number };
+type GeneratedQuestion = { id: string; position: number; question_text: string; answer_type: "multiple_choice" | "short_text" | "numeric" | "true_false"; choices: string[]; answer_key: string; explanation: string; year_levels: number[]; difficulty_level: number; use_for_exercise: boolean; use_for_test: boolean };
 type GeneratedQuestionSet = { id: string; title: string; subject: QuestionAnalysis["subject"]; topic: string; subtopic: string; learning_objective: string; year_levels: number[]; difficulty_level: number; status: "draft" | "published" | "archived"; questions: GeneratedQuestion[] };
 type CurriculumObjective = { id: string; subject: QuestionAnalysis["subject"]; year_level: number; topic: string; subtopic: string; objective: string };
 type ReviewQuestion = GeneratedQuestion & { status: "draft" | "approved"; teacher_feedback: string | null; set_title: string | null; subject: QuestionAnalysis["subject"] | null; topic: string | null };
@@ -133,6 +133,9 @@ function LearningWorkspace({
   const [busyAction, setBusyAction] = useState<"analyze" | "generate" | null>(null);
   const [curriculumObjectives, setCurriculumObjectives] = useState<CurriculumObjective[]>([]);
   const [reviewQuestions, setReviewQuestions] = useState<ReviewQuestion[]>([]);
+  const [bulkUseForExercise, setBulkUseForExercise] = useState(true);
+  const [bulkUseForTest, setBulkUseForTest] = useState(true);
+  const [bulkApproving, setBulkApproving] = useState(false);
   const [topicYear, setTopicYear] = useState("4");
   const [topicSubject, setTopicSubject] = useState("math");
   const [newTopic, setNewTopic] = useState({ topic: "", subtopic: "", objective: "" });
@@ -265,7 +268,7 @@ function LearningWorkspace({
       const edited = reviewQuestions.find((item) => item.id === question.id) ?? question;
       const saveResponse = await fetch(`/api/v1/tenants/${tenantId}/questions/${question.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ question_text: edited.question_text, answer_type: edited.answer_type, choices: edited.choices, answer_key: edited.answer_key, explanation: edited.explanation, year_levels: edited.year_levels, difficulty_level: edited.difficulty_level, teacher_feedback: questionFeedback[question.id] ?? edited.teacher_feedback ?? "" }),
+        body: JSON.stringify({ question_text: edited.question_text, answer_type: edited.answer_type, choices: edited.choices, answer_key: edited.answer_key, explanation: edited.explanation, year_levels: edited.year_levels, difficulty_level: edited.difficulty_level, use_for_exercise: edited.use_for_exercise, use_for_test: edited.use_for_test, teacher_feedback: questionFeedback[question.id] ?? edited.teacher_feedback ?? "" }),
       });
       if (!saveResponse.ok) throw new Error(await readError(saveResponse));
       const response = await fetch(`/api/v1/tenants/${tenantId}/questions/${question.id}/approve`, { method: "POST", headers: { "X-CSRF-Token": csrfToken } });
@@ -275,12 +278,65 @@ function LearningWorkspace({
     } catch (cause) { setGenerationError(cause instanceof Error ? cause.message : "Could not approve this question."); }
   }
 
+  function applyUsageToAllDraftQuestions() {
+    if (!bulkUseForExercise && !bulkUseForTest) {
+      setGenerationError("Choose Exercise, Test, or both for the draft questions.");
+      return;
+    }
+    setReviewQuestions((current) => current.map((question) => question.status === "draft" ? { ...question, use_for_exercise: bulkUseForExercise, use_for_test: bulkUseForTest } : question));
+    setGenerationError("");
+    setFormMessage("Usage selection applied to all draft questions shown below. Save individual drafts or approve them together.");
+  }
+
+  function setQuestionUsage(questionId: string, mode: "exercise" | "test", checked: boolean) {
+    const question = reviewQuestions.find((item) => item.id === questionId);
+    if (!question) return;
+    const nextExercise = mode === "exercise" ? checked : question.use_for_exercise;
+    const nextTest = mode === "test" ? checked : question.use_for_test;
+    if (!nextExercise && !nextTest) {
+      setGenerationError("A question must be used for Exercise, Test, or both.");
+      return;
+    }
+    setGenerationError("");
+    updateReviewQuestion(questionId, { use_for_exercise: nextExercise, use_for_test: nextTest });
+  }
+
+  async function approveAllDraftQuestions() {
+    const drafts = reviewQuestions.filter((question) => question.status === "draft");
+    if (!drafts.length) return;
+    if (drafts.some((question) => !question.use_for_exercise && !question.use_for_test)) {
+      setGenerationError("Each question needs Exercise, Test, or both selected before approval.");
+      return;
+    }
+    setBulkApproving(true);
+    setGenerationError("");
+    setFormMessage("");
+    try {
+      for (const question of drafts) {
+        const saveResponse = await fetch(`/api/v1/tenants/${tenantId}/questions/${question.id}`, {
+          method: "PATCH", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+          body: JSON.stringify({ question_text: question.question_text, answer_type: question.answer_type, choices: question.choices, answer_key: question.answer_key, explanation: question.explanation, year_levels: question.year_levels, difficulty_level: question.difficulty_level, use_for_exercise: question.use_for_exercise, use_for_test: question.use_for_test, teacher_feedback: questionFeedback[question.id] ?? question.teacher_feedback ?? "" }),
+        });
+        if (!saveResponse.ok) throw new Error(await readError(saveResponse));
+      }
+      const response = await fetch(`/api/v1/tenants/${tenantId}/questions/approve-bulk`, {
+        method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ questions: drafts.map((question) => ({ question_id: question.id, use_for_exercise: question.use_for_exercise, use_for_test: question.use_for_test })) }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const result = await response.json() as { approved_count: number };
+      await openQuestionBankTab("drafts");
+      setFormMessage(`Approved ${result.approved_count} questions with their selected usage.`);
+    } catch (cause) { setGenerationError(cause instanceof Error ? cause.message : "Could not approve these draft questions."); }
+    finally { setBulkApproving(false); }
+  }
+
   async function saveQuestionFeedback(question: ReviewQuestion) {
     const edited = reviewQuestions.find((item) => item.id === question.id) ?? question;
     try {
       const response = await fetch(`/api/v1/tenants/${tenantId}/questions/${question.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ question_text: edited.question_text, answer_type: edited.answer_type, choices: edited.choices, answer_key: edited.answer_key, explanation: edited.explanation, year_levels: edited.year_levels, difficulty_level: edited.difficulty_level, teacher_feedback: questionFeedback[question.id] ?? edited.teacher_feedback ?? "" }),
+        body: JSON.stringify({ question_text: edited.question_text, answer_type: edited.answer_type, choices: edited.choices, answer_key: edited.answer_key, explanation: edited.explanation, year_levels: edited.year_levels, difficulty_level: edited.difficulty_level, use_for_exercise: edited.use_for_exercise, use_for_test: edited.use_for_test, teacher_feedback: questionFeedback[question.id] ?? edited.teacher_feedback ?? "" }),
       });
       if (!response.ok) throw new Error(await readError(response));
       setFormMessage("Draft feedback saved.");
@@ -301,7 +357,15 @@ function LearningWorkspace({
   }
 
   if (role === "teacher" && section === "question-bank" && (questionBankTab === "drafts" || questionBankTab === "approved")) {
-    return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">{questionBankTab === "drafts" ? "Draft questions" : "Approved questions"}</h1><p className="muted">{questionBankTab === "drafts" ? "Review, edit, and approve questions before use." : "Questions approved for the organization question bank."}</p></div></div>{reviewQuestions.length ? <div className="learning-topic-list">{reviewQuestions.map((question) => <article key={question.id}><span>{question.set_title} · {question.subject} · {question.topic} · Year {question.year_levels.join(", ")}</span>{questionBankTab === "drafts" ? <><label>Question<textarea rows={3} value={question.question_text} onChange={(event) => updateReviewQuestion(question.id, { question_text: event.target.value })} /></label><label>Choices <small>Separate choices with |; leave blank for text/numeric.</small><input value={question.choices.join(" | ")} onChange={(event) => updateReviewQuestion(question.id, { choices: event.target.value.split("|").map((choice) => choice.trim()).filter(Boolean) })} /></label><div className="learning-inline-fields"><label>Answer key<input value={question.answer_key} onChange={(event) => updateReviewQuestion(question.id, { answer_key: event.target.value })} /></label><label>Year levels <small>One or two, separated by commas.</small><input value={question.year_levels.join(", ")} onChange={(event) => updateReviewQuestion(question.id, { year_levels: event.target.value.split(",").map((level) => Number(level.trim())).filter((level) => level >= 1 && level <= 12).slice(0, 2) })} /></label></div><label>Explanation<textarea rows={2} value={question.explanation} onChange={(event) => updateReviewQuestion(question.id, { explanation: event.target.value })} /></label><label>Review notes<textarea rows={2} value={questionFeedback[question.id] ?? question.teacher_feedback ?? ""} onChange={(event) => setQuestionFeedback({ ...questionFeedback, [question.id]: event.target.value })} /></label><div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void saveQuestionFeedback(question)}>Save draft</button><button className="button" type="button" onClick={() => void approveQuestion(reviewQuestions.find((item) => item.id === question.id) ?? question)}>Approve question</button></div></> : <><h3>{question.question_text}</h3>{question.choices.length > 0 && <p>Choices: {question.choices.join(" · ")}</p>}<p><strong>Answer:</strong> {question.answer_key}</p><p>{question.explanation}</p></>}</article>)}</div> : <div className="learning-empty-state"><h2>No {questionBankTab === "drafts" ? "draft" : "approved"} questions yet</h2><p>{questionBankTab === "drafts" ? "Generate questions or import a CSV to start a review queue." : "Approved questions will appear here."}</p></div>}{generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}</section>;
+    const drafts = reviewQuestions.filter((question) => question.status === "draft");
+    return (
+      <section className="panel learning-workspace" aria-labelledby="learning-page-title">
+        <div className="section-heading"><div><h1 id="learning-page-title">{questionBankTab === "drafts" ? "Draft questions" : "Approved questions"}</h1><p className="muted">{questionBankTab === "drafts" ? "Review each question's allowed use, then approve individually or in bulk." : "Questions approved for the organization question bank."}</p></div></div>
+        {questionBankTab === "drafts" && drafts.length > 0 && <section className="question-bulk-panel" aria-label="Bulk question approval"><div><h2>Bulk approval</h2><p className="muted">Choose the use for every draft below, apply it, then approve them together.</p></div><fieldset className="question-usage-options"><legend>Apply usage to all drafts</legend><label><input type="checkbox" checked={bulkUseForExercise} onChange={(event) => setBulkUseForExercise(event.target.checked)} />Exercise</label><label><input type="checkbox" checked={bulkUseForTest} onChange={(event) => setBulkUseForTest(event.target.checked)} />Test</label></fieldset><div className="learning-actions"><button className="button button-quiet" type="button" onClick={applyUsageToAllDraftQuestions}>Apply to all drafts</button><button className="button" type="button" disabled={bulkApproving} onClick={() => void approveAllDraftQuestions()}>{bulkApproving ? "Approving…" : `Approve all ${drafts.length} drafts`}</button></div></section>}
+        {reviewQuestions.length ? <div className="learning-topic-list">{reviewQuestions.map((question) => <article key={question.id}><span>{question.set_title} · {question.subject} · {question.topic} · Year {question.year_levels.join(", ")}</span>{questionBankTab === "drafts" ? <><label>Question<textarea rows={3} value={question.question_text} onChange={(event) => updateReviewQuestion(question.id, { question_text: event.target.value })} /></label><label>Choices <small>Separate choices with |; leave blank for text/numeric.</small><input value={question.choices.join(" | ")} onChange={(event) => updateReviewQuestion(question.id, { choices: event.target.value.split("|").map((choice) => choice.trim()).filter(Boolean) })} /></label><div className="learning-inline-fields"><label>Answer key<input value={question.answer_key} onChange={(event) => updateReviewQuestion(question.id, { answer_key: event.target.value })} /></label><label>Year levels <small>One or two, separated by commas.</small><input value={question.year_levels.join(", ")} onChange={(event) => updateReviewQuestion(question.id, { year_levels: event.target.value.split(",").map((level) => Number(level.trim())).filter((level) => level >= 1 && level <= 12).slice(0, 2) })} /></label></div><label>Explanation<textarea rows={2} value={question.explanation} onChange={(event) => updateReviewQuestion(question.id, { explanation: event.target.value })} /></label><fieldset className="question-usage-options"><legend>Use this question for</legend><label><input type="checkbox" checked={question.use_for_exercise} onChange={(event) => setQuestionUsage(question.id, "exercise", event.target.checked)} />Exercise</label><label><input type="checkbox" checked={question.use_for_test} onChange={(event) => setQuestionUsage(question.id, "test", event.target.checked)} />Test</label></fieldset><label>Review notes<textarea rows={2} value={questionFeedback[question.id] ?? question.teacher_feedback ?? ""} onChange={(event) => setQuestionFeedback({ ...questionFeedback, [question.id]: event.target.value })} /></label><div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void saveQuestionFeedback(question)}>Save draft</button><button className="button" type="button" onClick={() => void approveQuestion(reviewQuestions.find((item) => item.id === question.id) ?? question)}>Approve question</button></div></> : <><h3>{question.question_text}</h3>{question.choices.length > 0 && <p>Choices: {question.choices.join(" · ")}</p>}<p><strong>Answer:</strong> {question.answer_key}</p><p>{question.explanation}</p><p className="question-usage-summary">Used for: {question.use_for_exercise && question.use_for_test ? "Exercise and Test" : question.use_for_exercise ? "Exercise" : "Test"}</p></>}</article>)}</div> : <div className="learning-empty-state"><h2>No {questionBankTab === "drafts" ? "draft" : "approved"} questions yet</h2><p>{questionBankTab === "drafts" ? "Generate questions or import a CSV to start a review queue." : "Approved questions will appear here."}</p></div>}
+        {generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}
+      </section>
+    );
   }
 
   if (role === "teacher" && section === "question-bank") {

@@ -80,6 +80,8 @@ from app.schemas import (
     QuestionSetGenerationRequest,
     QuestionSetQuestionResponse,
     QuestionSetResponse,
+    QuestionBulkApproveRequest,
+    QuestionBulkApproveResponse,
     CurriculumObjectiveCreate,
     CurriculumObjectiveImportResponse,
     CurriculumObjectiveResponse,
@@ -3153,7 +3155,7 @@ def list_question_bank_questions(
     require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
     query = select(Question, QuestionSet).join(QuestionSet, QuestionSet.id == Question.question_set_id).where(Question.tenant_id == tenant_uuid, Question.status == status_filter)
     pairs = db.execute(query.order_by(Question.created_at.desc(), Question.position)).all()
-    return QuestionBankPage(items=[QuestionSetQuestionResponse(id=q.id, position=q.position, question_text=q.question_text, answer_type=q.answer_type, choices=q.choices, answer_key=q.answer_key, explanation=q.explanation, year_levels=q.year_levels, difficulty_level=q.difficulty_level, status=q.status, teacher_feedback=q.teacher_feedback, set_title=s.title, subject=s.subject, topic=s.topic) for q, s in pairs], total=len(pairs))
+    return QuestionBankPage(items=[QuestionSetQuestionResponse(id=q.id, position=q.position, question_text=q.question_text, answer_type=q.answer_type, choices=q.choices, answer_key=q.answer_key, explanation=q.explanation, year_levels=q.year_levels, difficulty_level=q.difficulty_level, use_for_exercise=q.use_for_exercise, use_for_test=q.use_for_test, status=q.status, teacher_feedback=q.teacher_feedback, set_title=s.title, subject=s.subject, topic=s.topic) for q, s in pairs], total=len(pairs))
 
 
 @app.patch("/api/v1/tenants/{tenant_id}/questions/{question_id}", response_model=QuestionSetQuestionResponse)
@@ -3178,7 +3180,7 @@ def update_draft_question(
         setattr(row, key, value)
     add_audit_event(db, "draft_question_updated", "question", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=row.id)
     db.commit()
-    return QuestionSetQuestionResponse(id=row.id, position=row.position, question_text=row.question_text, answer_type=row.answer_type, choices=row.choices, answer_key=row.answer_key, explanation=row.explanation, year_levels=row.year_levels, difficulty_level=row.difficulty_level, status=row.status, teacher_feedback=row.teacher_feedback)
+    return QuestionSetQuestionResponse(id=row.id, position=row.position, question_text=row.question_text, answer_type=row.answer_type, choices=row.choices, answer_key=row.answer_key, explanation=row.explanation, year_levels=row.year_levels, difficulty_level=row.difficulty_level, use_for_exercise=row.use_for_exercise, use_for_test=row.use_for_test, status=row.status, teacher_feedback=row.teacher_feedback)
 
 
 @app.post("/api/v1/tenants/{tenant_id}/questions/{question_id}/approve", response_model=QuestionSetQuestionResponse)
@@ -3203,7 +3205,35 @@ def approve_draft_question(
     row.approved_at = utcnow()
     add_audit_event(db, "question_approved", "question", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=row.id)
     db.commit()
-    return QuestionSetQuestionResponse(id=row.id, position=row.position, question_text=row.question_text, answer_type=row.answer_type, choices=row.choices, answer_key=row.answer_key, explanation=row.explanation, year_levels=row.year_levels, difficulty_level=row.difficulty_level, status=row.status, teacher_feedback=row.teacher_feedback)
+    return QuestionSetQuestionResponse(id=row.id, position=row.position, question_text=row.question_text, answer_type=row.answer_type, choices=row.choices, answer_key=row.answer_key, explanation=row.explanation, year_levels=row.year_levels, difficulty_level=row.difficulty_level, use_for_exercise=row.use_for_exercise, use_for_test=row.use_for_test, status=row.status, teacher_feedback=row.teacher_feedback)
+
+
+@app.post("/api/v1/tenants/{tenant_id}/questions/approve-bulk", response_model=QuestionBulkApproveResponse)
+def approve_draft_questions_bulk(
+    tenant_id: str,
+    payload: QuestionBulkApproveRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> QuestionBulkApproveResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    item_by_id = {item.question_id: item for item in payload.questions}
+    rows = db.scalars(select(Question).where(Question.tenant_id == tenant_uuid, Question.id.in_(item_by_id)).with_for_update()).all()
+    if len(rows) != len(payload.questions) or any(row.status != "draft" for row in rows):
+        raise HTTPException(status_code=409, detail="Every selected question must be a draft in this organization")
+    approved_at = utcnow()
+    for row in rows:
+        item = item_by_id[row.id]
+        row.use_for_exercise = item.use_for_exercise
+        row.use_for_test = item.use_for_test
+        row.status = "approved"
+        row.approved_by_user_id = auth.user.id
+        row.approved_at = approved_at
+    add_audit_event(db, "questions_bulk_approved", "question", actor_user_id=auth.user.id, tenant_id=tenant_uuid, details={"approved_count": len(rows), "exercise_count": sum(1 for item in payload.questions if item.use_for_exercise), "test_count": sum(1 for item in payload.questions if item.use_for_test)})
+    db.commit()
+    return QuestionBulkApproveResponse(approved_count=len(rows))
 
 
 @app.post("/api/v1/tenants/{tenant_id}/question-sets/import-csv", response_model=QuestionSetResponse, status_code=201)

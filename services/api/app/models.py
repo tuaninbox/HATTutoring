@@ -298,6 +298,8 @@ class QuestionSet(Base):
     source_prompt: Mapped[str | None] = mapped_column(Text)
     year_levels: Mapped[list[int]] = mapped_column(JSON, nullable=False)
     difficulty_level: Mapped[int] = mapped_column(Integer, nullable=False)
+    use_for_exercise: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    use_for_test: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
     schema_version: Mapped[str] = mapped_column(String(32), nullable=False, default="question-bank.v1")
     provider_model: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -344,6 +346,7 @@ class Question(Base):
         UniqueConstraint("question_set_id", "position", name="uq_questions_set_position"),
         CheckConstraint("answer_type IN ('multiple_choice', 'short_text', 'numeric', 'true_false')", name="ck_questions_answer_type"),
         CheckConstraint("difficulty_level BETWEEN 1 AND 5", name="ck_questions_difficulty"),
+        CheckConstraint("use_for_exercise OR use_for_test", name="ck_questions_has_learning_use"),
         CheckConstraint("status IN ('draft', 'approved')", name="ck_questions_status"),
         Index("ix_questions_tenant_set", "tenant_id", "question_set_id"),
         Index("ix_questions_tenant_status", "tenant_id", "status"),

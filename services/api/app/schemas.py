@@ -511,10 +511,14 @@ class QuestionReviewUpdate(BaseModel):
     explanation: str = Field(min_length=1, max_length=2000)
     year_levels: list[int] = Field(min_length=1, max_length=2)
     difficulty_level: int = Field(ge=1, le=5)
+    use_for_exercise: bool = True
+    use_for_test: bool = True
     teacher_feedback: str | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
     def validate_review_question(self):
+        if not self.use_for_exercise and not self.use_for_test:
+            raise ValueError("Select exercise, test, or both")
         if any(level < 1 or level > 12 for level in self.year_levels) or len(set(self.year_levels)) != len(self.year_levels):
             raise ValueError("Questions must have one or two unique year levels from 1 to 12")
         if self.answer_type == "multiple_choice" and len(self.choices) < 2:
@@ -526,6 +530,35 @@ class QuestionReviewUpdate(BaseModel):
         if self.answer_type in {"short_text", "numeric"} and self.choices:
             raise ValueError("Text and numeric questions cannot include choices")
         return self
+
+
+class QuestionBulkApproveItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question_id: UUID
+    use_for_exercise: bool = True
+    use_for_test: bool = True
+
+    @model_validator(mode="after")
+    def validate_usage(self):
+        if not self.use_for_exercise and not self.use_for_test:
+            raise ValueError("Select exercise, test, or both for each question")
+        return self
+
+
+class QuestionBulkApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    questions: list[QuestionBulkApproveItem] = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_bulk_approval(self):
+        ids = [item.question_id for item in self.questions]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Question IDs must be unique")
+        return self
+
+
+class QuestionBulkApproveResponse(BaseModel):
+    approved_count: int
 
 
 class QuestionSetAnalyzeRequest(BaseModel):
@@ -634,6 +667,8 @@ class QuestionSetQuestionResponse(BaseModel):
     explanation: str
     year_levels: list[int]
     difficulty_level: int
+    use_for_exercise: bool = True
+    use_for_test: bool = True
     status: Literal["draft", "approved"] = "draft"
     teacher_feedback: str | None = None
     set_title: str | None = None

@@ -141,6 +141,15 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .learning-topic-list article input:focus, .learning-topic-list article select:focus, .learning-topic-list article textarea:focus { border-color: var(--green); outline: none; box-shadow: 0 0 0 3px rgba(13, 107, 85, .12); }
 .learning-topic-list h3 { margin: 6px 0; font-size: 16px; }
 .learning-topic-list p { margin: 5px 0 0; line-height: 1.5; }
+.question-bulk-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin: 4px 0 14px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: #f7faf8; }
+.question-bulk-panel h2 { margin: 0; font-size: 17px; }
+.question-bulk-panel > div:first-child { min-width: 190px; }
+.question-bulk-panel > div:first-child p { margin-top: 5px; }
+.question-usage-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; margin: 10px 0; padding: 9px 12px; border: 1px solid #cbd8d1; border-radius: 8px; }
+.question-usage-options legend { padding: 0 4px; color: #344842; font-size: 13px; font-weight: 700; }
+.learning-topic-list article fieldset.question-usage-options label { display: inline-flex; align-items: center; gap: 7px; margin: 0; font-weight: 550; }
+.question-usage-options input[type="checkbox"] { width: 17px; min-height: 17px; margin: 0; accent-color: var(--green); }
+.question-usage-summary { color: #536760; font-size: 14px; font-weight: 650; }
 .learning-topic-filters { margin: 10px 0; }
 .csv-header-note { display: block; overflow-wrap: anywhere; margin: 7px 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: #24483d; background: #f1f8f3; font-size: 13px; font-weight: 700; }
 .organization-topics-heading { margin-top: 24px !important; padding-top: 18px; border-top: 1px solid var(--line); }
@@ -268,6 +277,7 @@ footer span { padding: 0 7px; color: #b8c5be; }
   .danger-panel { align-items: flex-start; flex-direction: column; }
   .section-nav button, .section-nav a { padding-inline: 9px; }
   .learning-form-grid, .learning-inline-fields { grid-template-columns: 1fr; }
+  .question-bulk-panel { align-items: stretch; flex-direction: column; }
   .learning-card { padding: 15px; }
   .learning-workspace { padding: 19px; }
   .role-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
