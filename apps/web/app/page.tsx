@@ -32,7 +32,7 @@ type ReviewQuestion = GeneratedQuestion & { status: "draft" | "approved"; teache
 type SharedLibraryQuestion = { id: string; source_tenant_id: string | null; source_question_id: string | null; created_by_user_id: string | null; reviewed_by_user_id: string | null; title: string; subject: QuestionAnalysis["subject"]; topic: string; subtopic: string; learning_objective: string; question_text: string; answer_type: GeneratedQuestion["answer_type"]; choices: string[]; answer_key: string; explanation: string; year_levels: number[]; difficulty_level: number; use_for_exercise: boolean; use_for_test: boolean; status: "draft" | "published"; version: number; created_at: string; published_at: string | null };
 type BackupJob = { id: string; kind: "backup" | "restore"; status: "queued" | "running" | "succeeded" | "failed" | "expired"; requested_at: string; started_at: string | null; completed_at: string | null; source_backup_id: string | null; size_bytes: number | null; message: string | null };
 type BackupAdministration = { schedule: { enabled: boolean; interval_hours: number; retention_days: number; next_backup_at: string | null }; jobs: BackupJob[] };
-type Section = "overview" | "accounts" | "audit" | "organizations" | "administration" | "settings" | "learn" | "exercise" | "test" | "question-bank" | "shared-library" | "learning-report";
+type Section = "overview" | "accounts" | "audit" | "organizations" | "administration" | "settings" | "learn" | "exercise" | "test" | "question-bank" | "shared-curriculum" | "learning-report";
 type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; copy_content_allowed: boolean; exercise_pdf_export_allowed: boolean; is_active: boolean; archived_at: string | null; linked_accounts: string[] };
 type TenantAccountTable = { items: TenantAccount[]; total: number; offset: number; limit: number };
 type AccountRow = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; organization_name: string; linked_accounts: string[]; is_active: boolean; archived_at: string | null };
@@ -106,7 +106,7 @@ function auditDetailsLabel(details: Record<string, unknown> | null): string | nu
 }
 
 type LearningRole = "teacher" | "parent" | "student";
-type QuestionBankTab = "topics" | "generate" | "import" | "drafts" | "approved" | "shared";
+type QuestionBankTab = "topics" | "lesson-generate" | "lesson-import" | "lesson-drafts" | "lesson-approved" | "practice-generate" | "practice-import" | "practice-drafts" | "practice-approved" | "shared";
 
 function LearningWorkspace({
   section,
@@ -153,7 +153,7 @@ function LearningWorkspace({
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [topicCsvFile, setTopicCsvFile] = useState<File | null>(null);
   const [questionFeedback, setQuestionFeedback] = useState<Record<string, string>>({});
-  const title = section === "question-bank" ? "Question bank" : section === "learning-report" ? "Learning report" : section[0].toUpperCase() + section.slice(1);
+  const title = section === "question-bank" ? "Organization Curriculum" : section === "learning-report" ? "Learning report" : section[0].toUpperCase() + section.slice(1);
   const isLearningActivity = section === "learn" || section === "exercise" || section === "test";
   const subjects = ["Math", "English", "Science"];
 
@@ -162,8 +162,12 @@ function LearningWorkspace({
     if (questionBankTab === "topics") {
       void fetch(`/api/v1/tenants/${tenantId}/curriculum-objectives`).then(async (response) => { if (!response.ok) throw new Error(await readError(response)); setCurriculumObjectives(await response.json() as CurriculumObjective[]); }).catch((cause) => setGenerationError(cause instanceof Error ? cause.message : "Could not load curriculum topics."));
     }
-    if (questionBankTab === "drafts" || questionBankTab === "approved") {
-      void fetch(`/api/v1/tenants/${tenantId}/questions?status=${questionBankTab}`).then(async (response) => { if (!response.ok) throw new Error(await readError(response)); const page = await response.json() as { items: ReviewQuestion[] }; setReviewQuestions(page.items); }).catch((cause) => setGenerationError(cause instanceof Error ? cause.message : "Could not load review questions."));
+    if (questionBankTab === "practice-drafts" || questionBankTab === "practice-approved") {
+      const questionStatus = questionBankTab === "practice-drafts" ? "draft" : "approved";
+      void fetch(`/api/v1/tenants/${tenantId}/questions?status=${questionStatus}`).then(async (response) => { if (!response.ok) throw new Error(await readError(response)); const page = await response.json() as { items: ReviewQuestion[] }; setReviewQuestions(page.items); }).catch((cause) => setGenerationError(cause instanceof Error ? cause.message : "Could not load review questions."));
+    }
+    if (questionBankTab === "practice-approved") {
+      void fetch(`/api/v1/tenants/${tenantId}/shared-library/questions`).then(async (response) => { if (!response.ok) throw new Error(await readError(response)); setSharedQuestions(await response.json() as SharedLibraryQuestion[]); }).catch((cause) => setGenerationError(cause instanceof Error ? cause.message : "Could not load shared practice questions."));
     }
     if (questionBankTab === "shared") {
       void fetch(`/api/v1/tenants/${tenantId}/shared-library/questions`).then(async (response) => { if (!response.ok) throw new Error(await readError(response)); setSharedQuestions(await response.json() as SharedLibraryQuestion[]); }).catch((cause) => setGenerationError(cause instanceof Error ? cause.message : "Could not load shared questions."));
@@ -231,11 +235,16 @@ function LearningWorkspace({
         if (!response.ok) throw new Error(await readError(response));
         setCurriculumObjectives(await response.json() as CurriculumObjective[]);
       }
-      if (tab === "drafts" || tab === "approved") {
-        const response = await fetch(`/api/v1/tenants/${tenantId}/questions?status=${tab === "drafts" ? "draft" : "approved"}`);
+      if (tab === "practice-drafts" || tab === "practice-approved") {
+        const response = await fetch(`/api/v1/tenants/${tenantId}/questions?status=${tab === "practice-drafts" ? "draft" : "approved"}`);
         if (!response.ok) throw new Error(await readError(response));
         const page = await response.json() as { items: ReviewQuestion[] };
         setReviewQuestions(page.items);
+        if (tab === "practice-approved") {
+          const sharedResponse = await fetch(`/api/v1/tenants/${tenantId}/shared-library/questions`);
+          if (!sharedResponse.ok) throw new Error(await readError(sharedResponse));
+          setSharedQuestions(await sharedResponse.json() as SharedLibraryQuestion[]);
+        }
       }
       if (tab === "shared") {
         const response = await fetch(`/api/v1/tenants/${tenantId}/shared-library/questions`);
@@ -302,7 +311,7 @@ function LearningWorkspace({
       if (!saveResponse.ok) throw new Error(await readError(saveResponse));
       const response = await fetch(`/api/v1/tenants/${tenantId}/questions/${question.id}/approve`, { method: "POST", headers: { "X-CSRF-Token": csrfToken } });
       if (!response.ok) throw new Error(await readError(response));
-      await openQuestionBankTab("drafts");
+      await openQuestionBankTab("practice-drafts");
       setFormMessage("Question approved and added to the approved bank.");
     } catch (cause) { setGenerationError(cause instanceof Error ? cause.message : "Could not approve this question."); }
   }
@@ -373,7 +382,7 @@ function LearningWorkspace({
       });
       if (!response.ok) throw new Error(await readError(response));
       const result = await response.json() as { approved_count: number };
-      await openQuestionBankTab("drafts");
+      await openQuestionBankTab("practice-drafts");
       setFormMessage(`Approved ${result.approved_count} questions with their selected usage.`);
     } catch (cause) { setGenerationError(cause instanceof Error ? cause.message : "Could not approve these draft questions."); }
     finally { setBulkApproving(false); }
@@ -397,24 +406,36 @@ function LearningWorkspace({
 
 
   if (role === "teacher" && section === "question-bank" && questionBankTab === "topics") {
-    return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">Curriculum topics</h1><p className="muted">Topic, subtopic, and learning objective by Australian Curriculum year level.</p></div></div><div className="learning-form-grid"><form className="learning-card" onSubmit={(event) => void createCurriculumObjective(event)}><h2>Add topic or objective</h2><div className="learning-inline-fields"><label>Year level<select value={topicYear} onChange={(event) => setTopicYear(event.target.value)}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Year {index + 1}</option>)}</select></label><label>Subject<select value={topicSubject} onChange={(event) => setTopicSubject(event.target.value)}>{["math", "english", "science", "chemistry", "physics"].map((subject) => <option key={subject} value={subject}>{subject[0].toUpperCase() + subject.slice(1)}</option>)}</select></label></div><label>Topic<input required maxLength={120} value={newTopic.topic} onChange={(event) => setNewTopic({ ...newTopic, topic: event.target.value })} /></label><label>Subtopic<input required maxLength={120} value={newTopic.subtopic} onChange={(event) => setNewTopic({ ...newTopic, subtopic: event.target.value })} /></label><label>Learning objective<textarea required maxLength={500} rows={3} value={newTopic.objective} onChange={(event) => setNewTopic({ ...newTopic, objective: event.target.value })} /></label><button className="button" type="submit">Add objective</button></form><div className="learning-card"><form onSubmit={(event) => void importCurriculumCsv(event)}><h2>Import topics from CSV</h2><p className="muted">Use this exact header row:</p><code className="csv-header-note">subject,year_level,topic,subtopic,objective</code><p className="muted">Subjects: math, english, science, chemistry, physics. Year level: 1–12. Duplicate objectives are skipped.</p><label>CSV file<input type="file" accept=".csv,text/csv" required onChange={(event) => setTopicCsvFile(event.target.files?.[0] ?? null)} /></label><button className="button button-quiet" type="submit" disabled={!topicCsvFile}>Import topics</button></form><h2 className="organization-topics-heading">Organization topics</h2><div className="learning-inline-fields learning-topic-filters"><label>Year<select value={topicYear} onChange={(event) => { setTopicYear(event.target.value); void fetch(`/api/v1/tenants/${tenantId}/curriculum-objectives?year_level=${event.target.value}&subject=${topicSubject}`).then((response) => response.json()).then(setCurriculumObjectives); }}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Year {index + 1}</option>)}</select></label><label>Subject<select value={topicSubject} onChange={(event) => { setTopicSubject(event.target.value); void fetch(`/api/v1/tenants/${tenantId}/curriculum-objectives?year_level=${topicYear}&subject=${event.target.value}`).then((response) => response.json()).then(setCurriculumObjectives); }}>{["math", "english", "science", "chemistry", "physics"].map((subject) => <option key={subject} value={subject}>{subject[0].toUpperCase() + subject.slice(1)}</option>)}</select></label></div>{curriculumObjectives.length ? <div className="learning-topic-list">{curriculumObjectives.map((item) => <article key={item.id}><span>Year {item.year_level} · {item.subject}</span><h3>{item.topic} · {item.subtopic}</h3><p>{item.objective}</p><button className="button button-quiet" type="button" onClick={() => { setSubjectHint(item.subject); setYearLevel(String(item.year_level)); setSecondYearLevel(""); setTopicHint(`${item.topic} · ${item.subtopic}`); setObjectiveHint(item.objective); void openQuestionBankTab("generate"); }}>Generate from this objective</button></article>)}</div> : <p className="muted">No objectives are listed for this selection yet.</p>}</div></div>{generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}</section>;
+    return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">Curriculum topics</h1><p className="muted">Topic, subtopic, and learning objective by Australian Curriculum year level.</p></div></div><div className="learning-form-grid"><form className="learning-card" onSubmit={(event) => void createCurriculumObjective(event)}><h2>Add topic or objective</h2><div className="learning-inline-fields"><label>Year level<select value={topicYear} onChange={(event) => setTopicYear(event.target.value)}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Year {index + 1}</option>)}</select></label><label>Subject<select value={topicSubject} onChange={(event) => setTopicSubject(event.target.value)}>{["math", "english", "science", "chemistry", "physics"].map((subject) => <option key={subject} value={subject}>{subject[0].toUpperCase() + subject.slice(1)}</option>)}</select></label></div><label>Topic<input required maxLength={120} value={newTopic.topic} onChange={(event) => setNewTopic({ ...newTopic, topic: event.target.value })} /></label><label>Subtopic<input required maxLength={120} value={newTopic.subtopic} onChange={(event) => setNewTopic({ ...newTopic, subtopic: event.target.value })} /></label><label>Learning objective<textarea required maxLength={500} rows={3} value={newTopic.objective} onChange={(event) => setNewTopic({ ...newTopic, objective: event.target.value })} /></label><button className="button" type="submit">Add objective</button></form><div className="learning-card"><form onSubmit={(event) => void importCurriculumCsv(event)}><h2>Import topics from CSV</h2><p className="muted">Use this exact header row:</p><code className="csv-header-note">subject,year_level,topic,subtopic,objective</code><p className="muted">Subjects: math, english, science, chemistry, physics. Year level: 1–12. Duplicate objectives are skipped.</p><label>CSV file<input type="file" accept=".csv,text/csv" required onChange={(event) => setTopicCsvFile(event.target.files?.[0] ?? null)} /></label><button className="button button-quiet" type="submit" disabled={!topicCsvFile}>Import topics</button></form><h2 className="organization-topics-heading">Organization topics</h2><div className="learning-inline-fields learning-topic-filters"><label>Year<select value={topicYear} onChange={(event) => { setTopicYear(event.target.value); void fetch(`/api/v1/tenants/${tenantId}/curriculum-objectives?year_level=${event.target.value}&subject=${topicSubject}`).then((response) => response.json()).then(setCurriculumObjectives); }}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Year {index + 1}</option>)}</select></label><label>Subject<select value={topicSubject} onChange={(event) => { setTopicSubject(event.target.value); void fetch(`/api/v1/tenants/${tenantId}/curriculum-objectives?year_level=${topicYear}&subject=${event.target.value}`).then((response) => response.json()).then(setCurriculumObjectives); }}>{["math", "english", "science", "chemistry", "physics"].map((subject) => <option key={subject} value={subject}>{subject[0].toUpperCase() + subject.slice(1)}</option>)}</select></label></div>{curriculumObjectives.length ? <div className="learning-topic-list">{curriculumObjectives.map((item) => <article key={item.id}><span>Year {item.year_level} · {item.subject}</span><h3>{item.topic} · {item.subtopic}</h3><p>{item.objective}</p><button className="button button-quiet" type="button" onClick={() => { setSubjectHint(item.subject); setYearLevel(String(item.year_level)); setSecondYearLevel(""); setTopicHint(`${item.topic} · ${item.subtopic}`); setObjectiveHint(item.objective); void openQuestionBankTab("practice-generate"); }}>Generate from this objective</button></article>)}</div> : <p className="muted">No objectives are listed for this selection yet.</p>}</div></div>{generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}</section>;
   }
 
-  if (role === "teacher" && section === "question-bank" && questionBankTab === "import") {
-    return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">Import questions</h1><p className="muted">Upload a CSV question bank. Imported items stay in drafts until reviewed.</p></div></div><form className="learning-card" onSubmit={(event) => void importQuestionCsv(event)}><h2>CSV format</h2><p className="muted">Required headers: question_text, answer_type, answer_key, explanation, year_levels, difficulty_level, subject, topic, subtopic, learning_objective. Use semicolons between year levels and vertical bars between choices.</p><label>CSV file<input type="file" accept=".csv,text/csv" onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)} required /></label><button className="button" type="submit" disabled={!csvFile}>Import as drafts</button></form>{generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}</section>;
+  if (role === "teacher" && section === "question-bank" && questionBankTab === "practice-import") {
+    return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">Import practice</h1><p className="muted">Upload a CSV question bank. Imported practice items stay in drafts until reviewed.</p></div></div><form className="learning-card" onSubmit={(event) => void importQuestionCsv(event)}><h2>CSV format</h2><p className="muted">Required headers: question_text, answer_type, answer_key, explanation, year_levels, difficulty_level, subject, topic, subtopic, learning_objective. Use semicolons between year levels and vertical bars between choices.</p><label>CSV file<input type="file" accept=".csv,text/csv" onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)} required /></label><button className="button" type="submit" disabled={!csvFile}>Import as drafts</button></form>{generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}</section>;
+  }
+
+  if (role === "teacher" && section === "question-bank" && questionBankTab.startsWith("lesson-")) {
+    const lessonScreens: Record<string, { title: string; description: string; emptyTitle: string; emptyText: string }> = {
+      "lesson-generate": { title: "Generate lesson", description: "Create theory aligned to an organization curriculum objective, then review it before students can learn from it.", emptyTitle: "Lesson generation isn’t connected yet", emptyText: "Lesson storage and generation APIs are not available in this build." },
+      "lesson-import": { title: "Import lesson", description: "Bring existing theory material into the organization curriculum for review.", emptyTitle: "Lesson import isn’t connected yet", emptyText: "Lesson file formats and import processing will be available with the lesson content service." },
+      "lesson-drafts": { title: "Draft lessons", description: "Review lesson theory before making it available to students.", emptyTitle: "No lesson drafts are available", emptyText: "Generated or imported lesson drafts will appear here when lesson storage is connected." },
+      "lesson-approved": { title: "Approved lessons", description: "Lessons approved for student learning in this organization.", emptyTitle: "No approved lessons are available", emptyText: "Approved lesson content will appear here when lesson storage is connected." },
+    };
+    const screen = lessonScreens[questionBankTab];
+    return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">{screen.title}</h1><p className="muted">{screen.description}</p></div></div><div className="learning-empty-state"><h2>{screen.emptyTitle}</h2><p>{screen.emptyText}</p></div></section>;
   }
 
   if (role === "teacher" && section === "question-bank" && questionBankTab === "shared") {
     return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">Shared question library</h1><p className="muted">Adopt published questions into {organizationName ?? "your organization"}; adopted copies remain organization-owned.</p></div></div>{sharedQuestions.length ? <div className="learning-topic-list shared-question-list">{sharedQuestions.map((question) => <article key={question.id}><span>{question.subject} · {question.topic} · Year {question.year_levels.join(", ")}</span><h3>{question.title}</h3><p>{question.question_text}</p><p><strong>Answer:</strong> {question.answer_key}</p><p>{question.explanation}</p><p className="question-usage-summary">Use: {question.use_for_exercise && question.use_for_test ? "Exercise and Test" : question.use_for_exercise ? "Exercise" : "Test"} · Version {question.version}</p><div className="learning-actions"><button className="button" type="button" onClick={() => void adoptSharedQuestion(question)}>Add to organization bank</button></div></article>)}</div> : <div className="learning-empty-state"><h2>No published shared questions</h2><p>Questions appear here after an Editor reviews and publishes them.</p></div>}{generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}</section>;
   }
 
-  if (role === "teacher" && section === "question-bank" && (questionBankTab === "drafts" || questionBankTab === "approved")) {
+  if (role === "teacher" && section === "question-bank" && (questionBankTab === "practice-drafts" || questionBankTab === "practice-approved")) {
     const drafts = reviewQuestions.filter((question) => question.status === "draft");
     return (
       <section className="panel learning-workspace" aria-labelledby="learning-page-title">
-        <div className="section-heading"><div><h1 id="learning-page-title">{questionBankTab === "drafts" ? "Draft questions" : "Approved questions"}</h1><p className="muted">{questionBankTab === "drafts" ? "Review each question's allowed use, then approve individually or in bulk." : "Questions approved for the organization question bank."}</p></div></div>
-        {questionBankTab === "drafts" && drafts.length > 0 && <section className="question-bulk-panel" aria-label="Bulk question approval"><div><h2>Bulk approval</h2><p className="muted">Choose the use for every draft below, apply it, then approve them together.</p></div><fieldset className="question-usage-options"><legend>Apply usage to all drafts</legend><label><input type="checkbox" checked={bulkUseForExercise} onChange={(event) => setBulkUseForExercise(event.target.checked)} />Exercise</label><label><input type="checkbox" checked={bulkUseForTest} onChange={(event) => setBulkUseForTest(event.target.checked)} />Test</label></fieldset><div className="learning-actions"><button className="button button-quiet" type="button" onClick={applyUsageToAllDraftQuestions}>Apply to all drafts</button><button className="button" type="button" disabled={bulkApproving} onClick={() => void approveAllDraftQuestions()}>{bulkApproving ? "Approving…" : `Approve all ${drafts.length} drafts`}</button></div></section>}
-        {reviewQuestions.length ? <div className="learning-topic-list">{reviewQuestions.map((question) => <article key={question.id}><span>{question.set_title} · {question.subject} · {question.topic} · Year {question.year_levels.join(", ")}</span>{questionBankTab === "drafts" ? <><label>Question<textarea rows={3} value={question.question_text} onChange={(event) => updateReviewQuestion(question.id, { question_text: event.target.value })} /></label><label>Choices <small>Separate choices with |; leave blank for text/numeric.</small><input value={question.choices.join(" | ")} onChange={(event) => updateReviewQuestion(question.id, { choices: event.target.value.split("|").map((choice) => choice.trim()).filter(Boolean) })} /></label><div className="learning-inline-fields"><label>Answer key<input value={question.answer_key} onChange={(event) => updateReviewQuestion(question.id, { answer_key: event.target.value })} /></label><label>Year levels <small>One or two, separated by commas.</small><input value={question.year_levels.join(", ")} onChange={(event) => updateReviewQuestion(question.id, { year_levels: event.target.value.split(",").map((level) => Number(level.trim())).filter((level) => level >= 1 && level <= 12).slice(0, 2) })} /></label></div><label>Explanation<textarea rows={2} value={question.explanation} onChange={(event) => updateReviewQuestion(question.id, { explanation: event.target.value })} /></label><fieldset className="question-usage-options"><legend>Use this question for</legend><label><input type="checkbox" checked={question.use_for_exercise} onChange={(event) => setQuestionUsage(question.id, "exercise", event.target.checked)} />Exercise</label><label><input type="checkbox" checked={question.use_for_test} onChange={(event) => setQuestionUsage(question.id, "test", event.target.checked)} />Test</label></fieldset><label>Review notes<textarea rows={2} value={questionFeedback[question.id] ?? question.teacher_feedback ?? ""} onChange={(event) => setQuestionFeedback({ ...questionFeedback, [question.id]: event.target.value})} /></label><div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void saveQuestionFeedback(question)}>Save draft</button><button className="button" type="button" onClick={() => void approveQuestion(reviewQuestions.find((item) => item.id === question.id) ?? question)}>Approve question</button></div></> : <><h3>{question.question_text}</h3>{question.choices.length > 0 && <p>Choices: {question.choices.join(" · ")}</p>}<p><strong>Answer:</strong> {question.answer_key}</p><p>{question.explanation}</p><p className="question-usage-summary">Used for: {question.use_for_exercise && question.use_for_test ? "Exercise and Test" : question.use_for_exercise ? "Exercise" : "Test"}</p>{question.status === "approved" && <div className="learning-actions"><button className="button button-quiet" type="button" disabled={sharedQuestionIds.includes(question.id)} onClick={() => void shareQuestion(question)}>{sharedQuestionIds.includes(question.id) ? "Submitted for review" : "Share to library"}</button></div>}</>}</article>)}</div> : <div className="learning-empty-state"><h2>No {questionBankTab === "drafts" ? "draft" : "approved"} questions yet</h2><p>{questionBankTab === "drafts" ? "Generate questions or import a CSV to start a review queue." : "Approved questions will appear here."}</p></div>}
+        <div className="section-heading"><div><h1 id="learning-page-title">{questionBankTab === "practice-drafts" ? "Draft practice" : "Approved practice"}</h1><p className="muted">{questionBankTab === "practice-drafts" ? "Review each question's allowed use, then approve individually or in bulk." : "Practice questions approved for the organization curriculum."}</p></div></div>
+        {questionBankTab === "practice-drafts" && drafts.length > 0 && <section className="question-bulk-panel" aria-label="Bulk practice approval"><div><h2>Bulk approval</h2><p className="muted">Choose the use for every draft below, apply it, then approve them together.</p></div><fieldset className="question-usage-options"><legend>Apply usage to all drafts</legend><label><input type="checkbox" checked={bulkUseForExercise} onChange={(event) => setBulkUseForExercise(event.target.checked)} />Exercise</label><label><input type="checkbox" checked={bulkUseForTest} onChange={(event) => setBulkUseForTest(event.target.checked)} />Test</label></fieldset><div className="learning-actions"><button className="button button-quiet" type="button" onClick={applyUsageToAllDraftQuestions}>Apply to all drafts</button><button className="button" type="button" disabled={bulkApproving} onClick={() => void approveAllDraftQuestions()}>{bulkApproving ? "Approving…" : `Approve all ${drafts.length} drafts`}</button></div></section>}
+        {reviewQuestions.length ? <div className="learning-topic-list">{reviewQuestions.map((question) => <article key={question.id}><span>{question.set_title} · {question.subject} · {question.topic} · Year {question.year_levels.join(", ")}</span>{questionBankTab === "practice-drafts" ? <><label>Question<textarea rows={3} value={question.question_text} onChange={(event) => updateReviewQuestion(question.id, { question_text: event.target.value })} /></label><label>Choices <small>Separate choices with |; leave blank for text/numeric.</small><input value={question.choices.join(" | ")} onChange={(event) => updateReviewQuestion(question.id, { choices: event.target.value.split("|").map((choice) => choice.trim()).filter(Boolean) })} /></label><div className="learning-inline-fields"><label>Answer key<input value={question.answer_key} onChange={(event) => updateReviewQuestion(question.id, { answer_key: event.target.value })} /></label><label>Year levels <small>One or two, separated by commas.</small><input value={question.year_levels.join(", ")} onChange={(event) => updateReviewQuestion(question.id, { year_levels: event.target.value.split(",").map((level) => Number(level.trim())).filter((level) => level >= 1 && level <= 12).slice(0, 2) })} /></label></div><label>Explanation<textarea rows={2} value={question.explanation} onChange={(event) => updateReviewQuestion(question.id, { explanation: event.target.value })} /></label><fieldset className="question-usage-options"><legend>Use this question for</legend><label><input type="checkbox" checked={question.use_for_exercise} onChange={(event) => setQuestionUsage(question.id, "exercise", event.target.checked)} />Exercise</label><label><input type="checkbox" checked={question.use_for_test} onChange={(event) => setQuestionUsage(question.id, "test", event.target.checked)} />Test</label></fieldset><label>Review notes<textarea rows={2} value={questionFeedback[question.id] ?? question.teacher_feedback ?? ""} onChange={(event) => setQuestionFeedback({ ...questionFeedback, [question.id]: event.target.value})} /></label><div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void saveQuestionFeedback(question)}>Save draft</button><button className="button" type="button" onClick={() => void approveQuestion(reviewQuestions.find((item) => item.id === question.id) ?? question)}>Approve question</button></div></> : <><h3>{question.question_text}</h3>{question.choices.length > 0 && <p>Choices: {question.choices.join(" · ")}</p>}<p><strong>Answer:</strong> {question.answer_key}</p><p>{question.explanation}</p><p className="question-usage-summary">Used for: {question.use_for_exercise && question.use_for_test ? "Exercise and Test" : question.use_for_exercise ? "Exercise" : "Test"}</p>{question.status === "approved" && <div className="learning-actions"><button className="button button-quiet" type="button" disabled={sharedQuestionIds.includes(question.id)} onClick={() => void shareQuestion(question)}>{sharedQuestionIds.includes(question.id) ? "Submitted for review" : "Share to library"}</button></div>}</>}</article>)}</div> : <div className="learning-empty-state"><h2>No {questionBankTab === "practice-drafts" ? "draft" : "approved"} questions yet</h2><p>{questionBankTab === "practice-drafts" ? "Generate questions or import a CSV to start a review queue." : "Approved questions will appear here."}</p></div>}
+        {questionBankTab === "practice-approved" && <section className="shared-practice-library"><div className="section-heading"><div><h2>Shared practice</h2><p className="muted">Adopt a published shared question into this organization’s approved practice bank.</p></div></div>{sharedQuestions.length ? <div className="learning-topic-list shared-question-list">{sharedQuestions.map((question) => <article key={question.id}><span>{question.subject} · {question.topic} · Year {question.year_levels.join(", ")} · Version {question.version}</span><h3>{question.title}</h3><p>{question.question_text}</p><div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void adoptSharedQuestion(question)}>Add to organization bank</button></div></article>)}</div> : <p className="muted">No shared practice questions are available yet.</p>}</section>}
         {generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}
       </section>
     );
@@ -423,7 +444,7 @@ function LearningWorkspace({
   if (role === "teacher" && section === "question-bank") {
     return (
       <section className="panel learning-workspace" aria-labelledby="learning-page-title">
-        <div className="section-heading"><div><h1 id="learning-page-title">Generate questions</h1><p className="muted">Create curriculum-aligned material for {organizationName ?? "your organization"}.</p></div></div>
+        <div className="section-heading"><div><h1 id="learning-page-title">Generate practice</h1><p className="muted">Create curriculum-aligned practice questions for {organizationName ?? "your organization"}.</p></div></div>
         <div className="learning-availability"><strong>Drafts need teacher review.</strong><span>Generation is sent to the server and saved as a draft in this organization. Do not include student names, contact details, or other personal information in prompts. CSV question files are handled only in the Import section.</span></div>
         <div className="learning-form-grid">
           <form className="learning-card" onSubmit={(event) => void generateQuestionSet(event)}>
@@ -443,7 +464,7 @@ function LearningWorkspace({
               <label>Difficulty<select value={difficultyLevel} onChange={(event) => setDifficultyLevel(event.target.value)}>{[1, 2, 3, 4, 5].map((level) => <option value={level} key={level}>{level} · {level === 1 ? "Introductory" : level === 5 ? "Advanced" : "Developing"}</option>)}</select></label>
               <label>Number of questions<select value={questionCount} onChange={(event) => setQuestionCount(event.target.value)}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label>
             </div>
-            <div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void analyzeQuestionPrompt()} disabled={!prompt.trim() || !tenantId || !csrfToken || busyAction !== null}>{busyAction === "analyze" ? "Analyzing…" : "Analyze prompt"}</button><button className="button" type="submit" disabled={!prompt.trim() || !tenantId || !csrfToken || busyAction !== null}>{busyAction === "generate" ? "Generating…" : "Generate question bank"}</button></div>
+            <div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void analyzeQuestionPrompt()} disabled={!prompt.trim() || !tenantId || !csrfToken || busyAction !== null}>{busyAction === "analyze" ? "Analyzing…" : "Analyze prompt"}</button><button className="button" type="submit" disabled={!prompt.trim() || !tenantId || !csrfToken || busyAction !== null}>{busyAction === "generate" ? "Generating…" : "Generate practice questions"}</button></div>
           </form>
         </div>
         {generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}
@@ -470,19 +491,15 @@ function LearningWorkspace({
   }
 
   if (role === "student" && isLearningActivity) {
-    const descriptions: Record<string, string> = {
-      learn: "Work through lessons with explanations and feedback.",
-      exercise: "Practise skills with questions and hints.",
-      test: "Complete an assessment and review your results.",
-    };
     return (
       <section className="panel learning-workspace" aria-labelledby="learning-page-title">
-        <div className="section-heading"><div><h1 id="learning-page-title">{title}</h1><p className="muted">{descriptions[section]}</p></div></div>
+        <div className="section-heading"><div><h1 id="learning-page-title">Learn for Students</h1><p className="muted">Choose a subject and topic, then learn the theory or practise with a question.</p></div></div>
         <p className="learning-year-note">Your learning content follows your student profile. You can access questions for your current Australian Curriculum year level and lower; higher-year content stays unavailable.</p>
-        <h2>Subjects</h2>
-        <div className="learning-subject-grid">{subjects.map((subject) => <article className="learning-subject-card" key={subject}><strong>{subject}</strong><span>Content service not connected</span></article>)}</div>
+        <h2>Choose a subject</h2>
+        <div className="learning-subject-grid">{subjects.map((subject) => <article className="learning-subject-card" key={subject}><strong>{subject}</strong><span>Topics follow your year level</span></article>)}</div>
         <p className="scope-note">Subject labels, including Science versus Chemistry and Physics, will follow the year-level curriculum on your student profile.</p>
-        <div className="learning-empty-state compact"><h2>No {section === "learn" ? "lessons" : section === "exercise" ? "exercises" : "tests"} are available yet</h2><p>Available work will show here when learning content and assignments are connected.</p></div>
+        <div className="learning-metric-grid" aria-label="Learning steps"><article className="learning-metric-card"><span>Step 1</span><strong>Choose a topic</strong><p>Topics are filtered to your current year level and below.</p></article><article className="learning-metric-card"><span>Step 2</span><strong>Learn the theory</strong><p>Read the explanation, then try a couple of related questions.</p></article><article className="learning-metric-card"><span>Step 2</span><strong>Practice</strong><p>Start answering an approved question straight away.</p></article></div>
+        <div className="learning-empty-state compact"><h2>Learning content isn’t connected yet</h2><p>Your subject and topic choices, lessons, practice questions, and tests will appear here when the learning content service is available.</p></div>
       </section>
     );
   }
@@ -499,7 +516,7 @@ function LearningWorkspace({
   return null;
 }
 
-function SharedLibraryWorkspace({ editor, tenantId, csrfToken }: { editor: boolean; tenantId: string; csrfToken: string }) {
+function SharedLibraryWorkspace({ editor, tenantId, csrfToken, tab }: { editor: boolean; tenantId: string; csrfToken: string; tab?: QuestionBankTab }) {
   const blankForm = { title: "", subject: "math" as QuestionAnalysis["subject"], topic: "", subtopic: "", learning_objective: "", question_text: "", answer_type: "multiple_choice" as GeneratedQuestion["answer_type"], choices: "", answer_key: "", explanation: "", year_levels: "4", difficulty_level: 3, use_for_exercise: true, use_for_test: true };
   const [items, setItems] = useState<SharedLibraryQuestion[]>([]);
   const [status, setStatus] = useState<"draft" | "published">(editor ? "draft" : "published");
@@ -508,6 +525,7 @@ function SharedLibraryWorkspace({ editor, tenantId, csrfToken }: { editor: boole
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => { if (tab === "practice-approved") setStatus("published"); else if (tab) setStatus("draft"); }, [tab]);
 
   const refresh = useCallback(async () => {
     const path = editor ? `/api/v1/shared-library/questions?status=${status}` : `/api/v1/tenants/${tenantId}/shared-library/questions`;
@@ -571,9 +589,9 @@ function SharedLibraryWorkspace({ editor, tenantId, csrfToken }: { editor: boole
 
   return <section className="panel learning-workspace" aria-labelledby="shared-library-title">
     <div className="section-heading"><div><h1 id="shared-library-title">Shared question library</h1><p className="muted">{editor ? "Create and review shared drafts before publishing them to organizations." : "Adopt reviewed questions into your organization’s question bank."}</p></div></div>
-    {editor && <div className="question-bank-nav" aria-label="Shared question status">{(["draft", "published"] as const).map((value) => <button key={value} type="button" className={status === value ? "active" : ""} onClick={() => setStatus(value)}>{value === "draft" ? "Review drafts" : "Published"}</button>)}</div>}
-    {editor && status === "draft" && <form className="learning-card shared-question-form" onSubmit={(event) => void save(event)}>
-      <h2>{editingId ? "Review shared draft" : "Create shared question"}</h2>
+    {editor && !tab && <div className="question-bank-nav" aria-label="Shared question status">{(["draft", "published"] as const).map((value) => <button key={value} type="button" className={status === value ? "active" : ""} onClick={() => setStatus(value)}>{value === "draft" ? "Review drafts" : "Published"}</button>)}</div>}
+    {editor && status === "draft" && (!tab || tab === "practice-generate" || Boolean(editingId)) && <form className="learning-card shared-question-form" onSubmit={(event) => void save(event)}>
+      <h2>{editingId ? "Review shared draft" : "Create shared practice draft"}</h2>
       <label>Title<input required maxLength={160} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></label>
       <div className="learning-inline-fields"><label>Subject<select value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value as QuestionAnalysis["subject"] })}>{["math", "english", "science", "chemistry", "physics"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label><label>Year levels<input required value={form.year_levels} onChange={(event) => setForm({ ...form, year_levels: event.target.value })} /></label></div>
       <div className="learning-inline-fields"><label>Topic<input required maxLength={120} value={form.topic} onChange={(event) => setForm({ ...form, topic: event.target.value })} /></label><label>Subtopic<input required maxLength={120} value={form.subtopic} onChange={(event) => setForm({ ...form, subtopic: event.target.value })} /></label></div>
@@ -712,8 +730,9 @@ export default function Home() {
   const [backupError, setBackupError] = useState("");
   const [backupRefresh, setBackupRefresh] = useState(0);
   const [section, setSection] = useState<Section>("overview");
-  const [questionBankTab, setQuestionBankTab] = useState<QuestionBankTab>("generate");
+  const [questionBankTab, setQuestionBankTab] = useState<QuestionBankTab>("practice-generate");
   const [questionBankMenuOpen, setQuestionBankMenuOpen] = useState(false);
+  const [activeCurriculumMenu, setActiveCurriculumMenu] = useState<"question-bank" | "shared-curriculum" | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -765,6 +784,7 @@ export default function Home() {
   const userMenuRef = useRef<HTMLDivElement>(null);
   const columnMenuRef = useRef<HTMLDivElement>(null);
   const questionBankMenuRef = useRef<HTMLDivElement>(null);
+  const sharedCurriculumMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!userMenuOpen && !columnMenuOpen && !questionBankMenuOpen) return;
@@ -773,13 +793,14 @@ export default function Home() {
       if (!(target instanceof Node)) return;
       if (userMenuOpen && !userMenuRef.current?.contains(target)) setUserMenuOpen(false);
       if (columnMenuOpen && !columnMenuRef.current?.contains(target)) setColumnMenuOpen(false);
-      if (questionBankMenuOpen && !questionBankMenuRef.current?.contains(target)) setQuestionBankMenuOpen(false);
+      if (questionBankMenuOpen && !questionBankMenuRef.current?.contains(target) && !sharedCurriculumMenuRef.current?.contains(target)) { setQuestionBankMenuOpen(false); setActiveCurriculumMenu(null); }
     }
     function dismissOnEscape(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setUserMenuOpen(false);
         setColumnMenuOpen(false);
         setQuestionBankMenuOpen(false);
+        setActiveCurriculumMenu(null);
       }
     }
     document.addEventListener("pointerdown", dismissPopups);
@@ -806,18 +827,13 @@ export default function Home() {
     ?? null;
   const learningSections: { key: Section; label: string }[] = learningRole === "teacher"
     ? [
-        { key: "learn", label: "Learn" },
-        { key: "exercise", label: "Exercise" },
-        { key: "test", label: "Test" },
-        { key: "question-bank", label: "Question bank" },
+        { key: "question-bank", label: "Organization Curriculum" },
         { key: "learning-report", label: "Reports" },
       ]
     : learningRole === "student"
       ? [
-          { key: "learn", label: "Learn" },
-          { key: "exercise", label: "Exercise" },
-          { key: "test", label: "Test" },
-          { key: "learning-report", label: "My report" },
+          { key: "learn", label: "Learn for Students" },
+          { key: "learning-report", label: "Report" },
         ]
       : learningRole === "parent"
         ? [{ key: "learning-report", label: "Reports" }]
@@ -829,7 +845,7 @@ export default function Home() {
       { key: "administration" as const, label: "Administration" },
     ] : []),
     ...(user?.can_view_audit ? [{ key: "audit" as const, label: "Audit" }] : []),
-    ...(isEditor ? [{ key: "shared-library" as const, label: "Shared library" }] : []),
+    ...(isEditor ? [{ key: "shared-curriculum" as const, label: "Shared Curriculum" }] : []),
     ...learningSections,
   ];
   const allOrganizationRows = accounts
@@ -879,13 +895,13 @@ export default function Home() {
         const current = await getCurrentUser();
         if (!active) return;
         const requestedSection = new URLSearchParams(window.location.search).get("section") as Section | null;
-        if (requestedSection && ["overview", "accounts", "audit", "organizations", "administration", "settings", "shared-library"].includes(requestedSection)) {
+        if (requestedSection && ["overview", "accounts", "audit", "organizations", "administration", "settings", "shared-curriculum"].includes(requestedSection)) {
           const requestedAudit = requestedSection === "audit" && !current?.can_view_audit;
           const requestedAdminOnly = ["administration", "organizations"].includes(requestedSection) && !current?.can_manage_organizations;
-          const requestedEditorOnly = requestedSection === "shared-library" && !current?.platform_roles.includes("editor");
+          const requestedEditorOnly = requestedSection === "shared-curriculum" && !current?.platform_roles.includes("editor");
           setSection(requestedAdminOnly || requestedAudit || requestedEditorOnly ? "overview" : requestedSection);
         } else if (current?.platform_roles.includes("editor") && !current.platform_roles.includes("admin") && current.memberships.length === 0) {
-          setSection("shared-library");
+          setSection("shared-curriculum");
         }
         setUser(current);
         setEmailDraft(current?.email ?? "");
@@ -1686,10 +1702,10 @@ export default function Home() {
         <a className="brand" href="/" aria-label="AI Tutor home"><img src="/ai-tutor-mark.svg" alt="" />AI Tutor</a>
         {user && primarySections.length > 0 && (
           <nav className="section-nav" aria-label="Main sections">
-            {primarySections.map((item) => item.key === "question-bank" ? (
-              <div key={item.key} className="section-nav-menu" ref={questionBankMenuRef}>
-                <button type="button" className={section === item.key ? "active" : ""} aria-current={section === item.key ? "page" : undefined} aria-haspopup="menu" aria-expanded={questionBankMenuOpen} onClick={() => setQuestionBankMenuOpen((open) => !open)}>{item.label}<svg className={`section-nav-chevron${questionBankMenuOpen ? " is-open" : ""}`} aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
-                {questionBankMenuOpen && <div className="section-submenu" role="menu" aria-label="Question Bank sections">{([ ["topics", "Topics"], ["generate", "Generate"], ["import", "Import"], ["drafts", "Draft Questions"], ["approved", "Approved Questions"], ["shared", "Shared library"] ] as const).map(([tab, label]) => <button type="button" role="menuitem" key={tab} className={questionBankTab === tab && section === "question-bank" ? "active" : ""} onClick={() => { setQuestionBankTab(tab); setSection("question-bank"); setQuestionBankMenuOpen(false); }}>{label}</button>)}</div>}
+            {primarySections.map((item) => item.key === "question-bank" || item.key === "shared-curriculum" ? (
+              <div key={item.key} className="section-nav-menu" ref={item.key === "question-bank" ? questionBankMenuRef : sharedCurriculumMenuRef}>
+                <button type="button" className={section === item.key ? "active" : ""} aria-current={section === item.key ? "page" : undefined} aria-haspopup="menu" aria-expanded={questionBankMenuOpen && activeCurriculumMenu === item.key} onClick={() => { if (activeCurriculumMenu === item.key && questionBankMenuOpen) { setQuestionBankMenuOpen(false); setActiveCurriculumMenu(null); } else { setQuestionBankMenuOpen(true); setActiveCurriculumMenu(item.key); } }}>{item.label}<svg className={`section-nav-chevron${questionBankMenuOpen && activeCurriculumMenu === item.key ? " is-open" : ""}`} aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+                {questionBankMenuOpen && activeCurriculumMenu === item.key && <div className="section-submenu curriculum-submenu" role="menu" aria-label={`${item.label} sections`}>{item.key === "question-bank" && <button type="button" role="menuitem" className={questionBankTab === "topics" && section === item.key ? "active" : ""} onClick={() => { setQuestionBankTab("topics"); setSection("question-bank"); setQuestionBankMenuOpen(false); setActiveCurriculumMenu(null); }}>Topics</button>}<div className="section-submenu-divider">Learn</div>{([ ["lesson-generate", "Generate"], ["lesson-import", "Import"], ["lesson-drafts", "Draft Lesson"], ["lesson-approved", "Approved Lesson"] ] as const).map(([tab, label]) => <button type="button" role="menuitem" key={tab} className={questionBankTab === tab && section === item.key ? "active" : ""} onClick={() => { setQuestionBankTab(tab); setSection(item.key); setQuestionBankMenuOpen(false); setActiveCurriculumMenu(null); }}>{label}</button>)}<div className="section-submenu-divider">Practice</div>{([ ["practice-generate", "Generate"], ["practice-import", "Import"], ["practice-drafts", "Draft Practice"], ["practice-approved", "Approved Practice"] ] as const).map(([tab, label]) => <button type="button" role="menuitem" key={tab} className={questionBankTab === tab && section === item.key ? "active" : ""} onClick={() => { setQuestionBankTab(tab); setSection(item.key); setQuestionBankMenuOpen(false); setActiveCurriculumMenu(null); }}>{label}</button>)}</div>}
               </div>
             ) : <button key={item.key} type="button" className={section === item.key ? "active" : ""} aria-current={section === item.key ? "page" : undefined} onClick={() => setSection(item.key)}>{item.label}</button>)}
           </nav>
@@ -1732,7 +1748,11 @@ export default function Home() {
               setQuestionBankTab={setQuestionBankTab}
             />
           )}
-          {isEditor && section === "shared-library" && <SharedLibraryWorkspace editor tenantId="" csrfToken={csrfToken} />}
+          {isEditor && section === "shared-curriculum" && (questionBankTab.startsWith("lesson-")
+            ? <section className="panel learning-workspace"><div className="section-heading"><div><h1>Shared {questionBankTab.replace("lesson-", " ")} lesson</h1><p className="muted">Shared lesson authoring follows the same review and versioning workflow.</p></div></div><div className="learning-empty-state"><h2>Shared lesson storage isn’t connected yet</h2><p>Shared lesson generation, imports, and review require the lesson content service.</p></div></section>
+            : questionBankTab === "practice-import"
+              ? <section className="panel learning-workspace"><div className="section-heading"><div><h1>Import shared practice</h1><p className="muted">Import a CSV into the shared practice review queue.</p></div></div><div className="learning-empty-state"><h2>Shared practice import isn’t connected yet</h2><p>Shared CSV import will be available with the shared-library import workflow.</p></div></section>
+              : <SharedLibraryWorkspace editor tenantId="" csrfToken={csrfToken} tab={questionBankTab} />)}
           <section className="panel overview-panel" hidden={section !== "overview"}>
             {overviewAudience === "admin" || overviewAudience === "operator" ? (
               <>

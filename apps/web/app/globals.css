@@ -100,6 +100,7 @@ select:disabled { background: #f2f5f3; color: #89958f; }
 .section-submenu { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; display: grid; min-width: 220px; padding: 7px; border: 1px solid var(--line); border-radius: 11px; background: white; box-shadow: 0 14px 34px rgba(24, 43, 39, .16); }
 .section-nav .section-submenu button { width: 100%; min-height: 38px; padding: 8px 11px; border: 0; border-radius: 7px; color: var(--ink); background: transparent; text-align: left; font-size: 14px; font-weight: 650; }
 .section-nav .section-submenu button:hover, .section-nav .section-submenu button.active { border: 0; color: var(--green-dark); background: var(--mint); }
+.section-nav .curriculum-submenu .section-submenu-divider { margin: 7px 8px 3px; padding: 8px 8px 5px; border-top: 1px solid var(--line); color: var(--green-dark); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .learning-workspace { min-width: 0; }
 .learning-workspace h1 { margin: 0; font-size: clamp(24px, 3vw, 31px); letter-spacing: -.8px; }
 .learning-workspace h2 { margin: 0 0 10px; font-size: 20px; }
