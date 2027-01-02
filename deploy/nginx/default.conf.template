@@ -5,7 +5,7 @@ map $http_upgrade $connection_upgrade {
 
 server {
     listen 80;
-    server_name tutor.tuan.au;
+    server_name tutor.tuan.au aitutor.tuan.au;
 
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
@@ -20,7 +20,7 @@ server {
 server {
     listen 443 ssl;
     http2 on;
-    server_name tutor.tuan.au;
+    server_name tutor.tuan.au aitutor.tuan.au;
 
     ssl_certificate /etc/letsencrypt/live/tutor.tuan.au/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/tutor.tuan.au/privkey.pem;

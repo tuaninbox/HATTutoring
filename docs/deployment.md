@@ -30,7 +30,7 @@ Create `/opt/hattutoring/.env` from `.env.example` and set production values, in
 
 ```dotenv
 APP_ENV=production
-PUBLIC_ORIGIN=https://tutor.tuan.au
+PUBLIC_ORIGIN=https://tutor.tuan.au,https://aitutor.tuan.au
 COOKIE_SECURE=true
 TRUSTED_PROXY_CONFIGURED=true
 TRUSTED_PROXY_TOKEN=replace-with-a-random-secret
@@ -48,7 +48,7 @@ Keep `.env` on the server and set its permissions:
 chmod 600 /opt/hattutoring/.env
 ```
 
-The certificate and key must already exist at `/etc/letsencrypt/live/tutor.tuan.au/fullchain.pem` and `/etc/letsencrypt/live/tutor.tuan.au/privkey.pem`, and the ACME webroot directory `/var/www/certbot` should exist on the host (`sudo install -d -m 0755 /var/www/certbot`). The nginx service mounts both directories read-only. See the HTTPS certificate section in `README.md` if Certbot is not configured yet.
+The certificate and key must already exist at `/etc/letsencrypt/live/tutor.tuan.au/fullchain.pem` and `/etc/letsencrypt/live/tutor.tuan.au/privkey.pem`, and the certificate must include both `tutor.tuan.au` and `aitutor.tuan.au` as DNS names. The ACME webroot directory `/var/www/certbot` should exist on the host (`sudo install -d -m 0755 /var/www/certbot`). The nginx service mounts both directories read-only. See the HTTPS certificate section in `README.md` if Certbot is not configured yet.
 
 ## 2. Configure GHCR access on the server
 
@@ -126,7 +126,7 @@ On the server, create the webroot directory and switch an existing standalone ce
 
 ```sh
 sudo install -d -m 0755 /var/www/certbot
-sudo certbot certonly --webroot -w /var/www/certbot -d tutor.tuan.au
+sudo certbot certonly --webroot -w /var/www/certbot -d tutor.tuan.au -d aitutor.tuan.au
 ```
 
 (If you previously installed the old stop/start hooks, remove them from `/etc/letsencrypt/renewal-hooks/pre/10-hattutoring-stop-nginx` and `/etc/letsencrypt/renewal-hooks/post/90-hattutoring-start-nginx`.)

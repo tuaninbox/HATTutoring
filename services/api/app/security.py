@@ -78,7 +78,7 @@ def verify_and_upgrade_password(db: Session, user: User, password: str) -> bool:
 
 def require_origin(request: Request) -> None:
     settings = get_settings()
-    if request.headers.get("origin") != settings.public_origin:
+    if request.headers.get("origin") not in settings.allowed_public_origins:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid request origin")
 
 

@@ -82,11 +82,12 @@ With that trusted proxy enabled, the default IP threshold is 30 failures in 15 m
 per-account throttling is 10 failures in 15 minutes with a 15-minute temporary block.
 These limits are configurable through the matching variables in `.env`.
 
-## HTTPS proxy for `tutor.tuan.au`
+## HTTPS proxy for `tutor.tuan.au` and `aitutor.tuan.au`
 
-Compose includes an Nginx profile that serves `tutor.tuan.au` on HTTPS port `443` and
-redirects HTTP port `80` to HTTPS. It proxies requests to the Next.js web service. The
-certificate and private key are read from the host's `/etc/letsencrypt` directory.
+Compose includes an Nginx profile that serves both `tutor.tuan.au` and
+`aitutor.tuan.au` on HTTPS port `443` and redirects HTTP port `80` to HTTPS. It proxies
+requests to the Next.js web service. The certificate and private key are read from the
+host's `/etc/letsencrypt` directory and must cover both hostnames.
 
 1. Point the domain's DNS A record to the Docker host and allow inbound TCP ports `80`
    and `443` through the host and network firewalls.
@@ -94,7 +95,7 @@ certificate and private key are read from the host's `/etc/letsencrypt` director
    issuance, port `80` must be free:
 
    ```sh
-   sudo certbot certonly --standalone -d tutor.tuan.au
+   sudo certbot certonly --standalone -d tutor.tuan.au -d aitutor.tuan.au
    ```
 
    The certificate must be available at
@@ -103,7 +104,7 @@ certificate and private key are read from the host's `/etc/letsencrypt` director
 3. Set these values in `.env`:
 
    ```dotenv
-   PUBLIC_ORIGIN=https://tutor.tuan.au
+   PUBLIC_ORIGIN=https://tutor.tuan.au,https://aitutor.tuan.au
    COOKIE_SECURE=true
    TRUSTED_PROXY_CONFIGURED=true
    TRUSTED_PROXY_TOKEN=replace-with-a-random-secret
@@ -119,7 +120,7 @@ certificate and private key are read from the host's `/etc/letsencrypt` director
    docker compose --profile https up --build -d
    ```
 
-   Open `https://tutor.tuan.au`. To automate deployments from GitHub Actions and switch
+   Open either `https://tutor.tuan.au` or `https://aitutor.tuan.au`. To automate deployments from GitHub Actions and switch
    renewals to zero-downtime Certbot `--webroot` mode (so Nginx reloads instead of stopping),
    follow [Automated Compose deployment](docs/deployment.md). The workflow publishes
    commit-tagged API and web images to GHCR and deploys over SSH; it does not upload `.env`

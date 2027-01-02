@@ -29,6 +29,16 @@ class Settings(BaseSettings):
     @field_validator("public_origin")
     @classmethod
     def validate_public_origin(cls, value: str) -> str:
+        origins = [origin.strip() for origin in value.split(",") if origin.strip()]
+        normalized = [cls._normalize_origin(origin, "PUBLIC_ORIGIN") for origin in origins]
+        if not normalized:
+            raise ValueError("PUBLIC_ORIGIN must include at least one HTTP or HTTPS origin")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("PUBLIC_ORIGIN must not contain duplicate origins")
+        return ",".join(normalized)
+
+    @staticmethod
+    def _normalize_origin(value: str, setting_name: str) -> str:
         parsed = urlsplit(value)
         valid_scheme = parsed.scheme in {"http", "https"}
         if (
@@ -40,8 +50,12 @@ class Settings(BaseSettings):
             or parsed.username
             or parsed.password
         ):
-            raise ValueError("PUBLIC_ORIGIN must be an HTTP or HTTPS origin")
+            raise ValueError(f"{setting_name} entries must be HTTP or HTTPS origins")
         return f"{parsed.scheme}://{parsed.netloc}"
+
+    @property
+    def allowed_public_origins(self) -> tuple[str, ...]:
+        return tuple(self.public_origin.split(","))
 
     @model_validator(mode="after")
     def validate_production_settings(self) -> "Settings":
@@ -55,7 +69,7 @@ class Settings(BaseSettings):
                 raise ValueError("Set a unique APP_SECRET_KEY of at least 32 characters in production")
             if (
                 not self.cookie_secure
-                or not self.public_origin.startswith("https://")
+                or any(not origin.startswith("https://") for origin in self.allowed_public_origins)
                 or not self.trust_proxy_client_ip
             ):
                 raise ValueError(
