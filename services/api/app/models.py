@@ -329,8 +329,11 @@ class Question(Base):
     choices: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     answer_key: Mapped[str] = mapped_column(Text, nullable=False)
     explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    use_for_exercise: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    use_for_test: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
     teacher_feedback: Mapped[str | None] = mapped_column(Text)
+    source_shared_question_id: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("shared_questions.id", ondelete="SET NULL"))
     approved_by_user_id: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     year_levels: Mapped[list[int]] = mapped_column(JSON, nullable=False)
@@ -343,13 +346,56 @@ class Question(Base):
             ondelete="CASCADE",
             name="fk_questions_set_tenant",
         ),
+        UniqueConstraint("id", "tenant_id", name="uq_questions_id_tenant"),
         UniqueConstraint("question_set_id", "position", name="uq_questions_set_position"),
+        UniqueConstraint("tenant_id", "source_shared_question_id", name="uq_questions_tenant_shared_source"),
         CheckConstraint("answer_type IN ('multiple_choice', 'short_text', 'numeric', 'true_false')", name="ck_questions_answer_type"),
         CheckConstraint("difficulty_level BETWEEN 1 AND 5", name="ck_questions_difficulty"),
         CheckConstraint("use_for_exercise OR use_for_test", name="ck_questions_has_learning_use"),
         CheckConstraint("status IN ('draft', 'approved')", name="ck_questions_status"),
         Index("ix_questions_tenant_set", "tenant_id", "question_set_id"),
         Index("ix_questions_tenant_status", "tenant_id", "status"),
+    )
+
+
+class SharedQuestion(Base):
+    __tablename__ = "shared_questions"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    source_tenant_id: Mapped[UUID | None] = mapped_column(Uuid)
+    source_question_id: Mapped[UUID | None] = mapped_column(Uuid)
+    created_by_user_id: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_by_user_id: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
+    supersedes_id: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("shared_questions.id", ondelete="SET NULL"))
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    subject: Mapped[str] = mapped_column(String(32), nullable=False)
+    topic: Mapped[str] = mapped_column(String(120), nullable=False)
+    subtopic: Mapped[str] = mapped_column(String(120), nullable=False)
+    learning_objective: Mapped[str] = mapped_column(String(500), nullable=False)
+    question_text: Mapped[str] = mapped_column(Text, nullable=False)
+    answer_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    choices: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    answer_key: Mapped[str] = mapped_column(Text, nullable=False)
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    year_levels: Mapped[list[int]] = mapped_column(JSON, nullable=False)
+    difficulty_level: Mapped[int] = mapped_column(Integer, nullable=False)
+    use_for_exercise: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    use_for_test: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("subject IN ('math', 'english', 'science', 'chemistry', 'physics')", name="ck_shared_questions_subject"),
+        CheckConstraint("answer_type IN ('multiple_choice', 'short_text', 'numeric', 'true_false')", name="ck_shared_questions_answer_type"),
+        CheckConstraint("difficulty_level BETWEEN 1 AND 5", name="ck_shared_questions_difficulty"),
+        CheckConstraint("use_for_exercise OR use_for_test", name="ck_shared_questions_has_use"),
+        CheckConstraint("status IN ('draft', 'published')", name="ck_shared_questions_status"),
+        CheckConstraint("version >= 1", name="ck_shared_questions_version"),
+        ForeignKeyConstraint(["source_question_id", "source_tenant_id"], ["questions.id", "questions.tenant_id"], ondelete="SET NULL", name="fk_shared_questions_source_question_tenant"),
+        UniqueConstraint("source_tenant_id", "source_question_id", name="uq_shared_questions_source"),
+        UniqueConstraint("supersedes_id", name="uq_shared_questions_single_successor"),
+        Index("ix_shared_questions_status_subject", "status", "subject"),
     )
 
 

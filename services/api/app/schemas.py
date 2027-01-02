@@ -223,6 +223,10 @@ class UpdateManagedAccountRequest(BaseModel):
         return self
 
 
+class SetEditorRoleRequest(BaseModel):
+    enabled: bool
+
+
 class UpdateStudentYearLevelRequest(BaseModel):
     year_level: int = Field(ge=1, le=12)
 
@@ -692,4 +696,90 @@ class QuestionSetResponse(BaseModel):
 class QuestionBankPage(BaseModel):
     items: list[QuestionSetQuestionResponse]
     total: int
+
+
+class SharedQuestionCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    subject: QuestionSubject
+    topic: str = Field(min_length=1, max_length=120)
+    subtopic: str = Field(min_length=1, max_length=120)
+    learning_objective: str = Field(min_length=1, max_length=500)
+    question_text: str = Field(min_length=1, max_length=10000)
+    answer_type: QuestionAnswerType
+    choices: list[str] = Field(default_factory=list, max_length=20)
+    answer_key: str = Field(min_length=1, max_length=4000)
+    explanation: str = Field(min_length=1, max_length=10000)
+    year_levels: list[int] = Field(min_length=1, max_length=2)
+    difficulty_level: int = Field(ge=1, le=5)
+    use_for_exercise: bool = True
+    use_for_test: bool = True
+
+    @model_validator(mode="after")
+    def validate_shared_question(self):
+        if not (self.use_for_exercise or self.use_for_test):
+            raise ValueError("A shared question must be enabled for exercise, test, or both")
+        if len(set(self.year_levels)) != len(self.year_levels) or any(level < 1 or level > 12 for level in self.year_levels):
+            raise ValueError("Use one or two unique year levels from 1 to 12")
+        if len(set(self.choices)) != len(self.choices):
+            raise ValueError("Question choices must be unique")
+        if self.answer_type == "multiple_choice" and (len(self.choices) < 2 or self.answer_key not in self.choices):
+            raise ValueError("Multiple choice questions require at least two choices and an answer key from those choices")
+        if self.answer_type == "true_false" and (len(self.choices) != 2 or self.answer_key not in self.choices):
+            raise ValueError("True/false questions require two choices and an answer key from those choices")
+        if self.answer_type in {"short_text", "numeric"} and self.choices:
+            raise ValueError("Text and numeric questions cannot include choices")
+        return self
+
+
+class SharedQuestionResponse(BaseModel):
+    id: UUID
+    source_tenant_id: UUID | None
+    source_question_id: UUID | None
+    created_by_user_id: UUID | None
+    reviewed_by_user_id: UUID | None
+    supersedes_id: UUID | None
+    title: str
+    subject: QuestionSubject
+    topic: str
+    subtopic: str
+    learning_objective: str
+    question_text: str
+    answer_type: QuestionAnswerType
+    choices: list[str]
+    answer_key: str
+    explanation: str
+    year_levels: list[int]
+    difficulty_level: int
+    use_for_exercise: bool
+    use_for_test: bool
+    status: Literal["draft", "published"]
+    version: int
+    created_at: datetime
+    published_at: datetime | None
+
+
+class SharedQuestionCatalogResponse(BaseModel):
+    id: UUID
+    title: str
+    subject: QuestionSubject
+    topic: str
+    subtopic: str
+    learning_objective: str
+    question_text: str
+    answer_type: QuestionAnswerType
+    choices: list[str]
+    answer_key: str
+    explanation: str
+    year_levels: list[int]
+    difficulty_level: int
+    use_for_exercise: bool
+    use_for_test: bool
+    version: int
+    published_at: datetime | None
+
+
+class SharedQuestionAdoptResponse(BaseModel):
+    shared_question_id: UUID
+    question_id: UUID
+    question_set_id: UUID
 

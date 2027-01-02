@@ -134,6 +134,7 @@ Implement Role-Based Access Control (RBAC) for:
 - Teacher
 - Parent
 - Student
+- Editor (platform-scoped shared-library role)
 
 Use tenant-scoped permissions together with relationship-based authorization. Users may have different roles in different tenants. Enforce access on the server for every route, API operation, and resource:
 
@@ -144,6 +145,7 @@ Use tenant-scoped permissions together with relationship-based authorization. Us
 Access boundaries:
 
 - Admins may manage tenant organizations and accounts across tenants, including initiating password resets, provisioning Parent accounts, creating/linking Student accounts, and restoring archived accounts. They can edit organization names/slugs and account usernames, first/last names, email, and password. Existing account roles are read-only. A password change requires confirmation, revokes the target's other sessions, and is audited. They must not have routine access to students' learning records. Any exceptional support access must be authorized, limited, and audited.
+- Editors are platform-scoped and receive only `manage_shared_library`. Admins grant or revoke this role. Editors can create shared question drafts, edit drafts, review and publish them, and create a new draft version from published shared content. This role grants no tenant membership, account administration, technical audit, or student-report access. Shared content publication and version creation are audited.
 - Operators may create, update, archive/unarchive, initiate password resets, and link/unlink Parent/Student accounts only within their assigned tenant(s); they can create a Student account linked to an existing Parent. Operators may restore or delete an archived account only when all of its organization memberships are within the Operator's organization. They may edit usernames, first/last names, email, and password in those organizations. Existing account roles are read-only. A password change requires confirmation and revokes the target's other sessions. They cannot grant platform-wide roles, access other tenants, or access learning records solely by virtue of the Operator role.
 - Teachers may create Parent and Student accounts, edit their usernames and first/last names, and initiate password resets for those accounts within their tenant. They cannot create Teacher, Operator, or Admin accounts and cannot change managed account email/password. Student creation requires an existing same-tenant Parent and the established guardian verification/acceptance/relationship/consent attestation. Teachers may view and manage all Parent and Student accounts and guardian relationships in their active tenant. They may access curriculum-based educational progress, submitted answers, and student reports for all students in that tenant. They must not access accounts or learning data from another tenant or technical audit details.
 - Parents may access educational information only for their own linked child or children.
@@ -161,6 +163,7 @@ Permission identifiers and scope:
 - Admin: `manage_tenant_all`, `create_account_all`, and `reset_password_all`; global tenant/account administration only, not routine learning-record access.
 - Operator: `create_account_tenant`, `manage_account_tenant`, and `reset_password_tenant`, limited to assigned tenant(s).
 - Teacher: `create_account_tenant` and `reset_password_tenant` only for Parent/Student accounts in their tenant; `add_question_tenant`; `view_result_tenant` for students in their tenant.
+- Editor: `manage_shared_library` only; tenant Teachers use the organization-scoped share/adopt endpoints under `add_question_tenant`.
 - Parent: `create_linked_student_account` and `view_result_tenant` further restricted to verified linked children.
 - Student: `do_test_tenant` and `view_result_tenant` further restricted to their own records.
 

@@ -33,6 +33,7 @@ from app.models import (
     PlatformRoleGrant,
     Question,
     QuestionSet,
+    SharedQuestion,
     Role,
     RolePermission,
     StudentProfile,
@@ -72,6 +73,7 @@ from app.schemas import (
     AccountTablePreferences,
     UpdateEmailRequest,
     UpdateManagedAccountRequest,
+    SetEditorRoleRequest,
     UpdateStudentYearLevelRequest,
     UpdateTenantRequest,
     UpdateTimezoneRequest,
@@ -87,6 +89,10 @@ from app.schemas import (
     CurriculumObjectiveResponse,
     QuestionBankPage,
     QuestionReviewUpdate,
+    SharedQuestionCreate,
+    SharedQuestionResponse,
+    SharedQuestionCatalogResponse,
+    SharedQuestionAdoptResponse,
 )
 from app.question_generation import QuestionGenerationError, analyze_prompt, generate_question_bank
 from app.question_files import QuestionExampleFileError, process_question_example
@@ -1202,6 +1208,38 @@ def update_admin_account(
         add_audit_event(db, "managed_account_email_changed", "user", actor_user_id=auth.user.id, resource_id=target.id)
     if payload.new_password is not None:
         add_audit_event(db, "managed_account_password_changed", "user", actor_user_id=auth.user.id, resource_id=target.id)
+    db.commit()
+    return next(item for item in list_admin_accounts(auth, db) if item.user_id == target.id)
+
+
+@app.put("/api/v1/admin/accounts/{user_id}/editor-role", response_model=AdminAccountSummary)
+def set_platform_editor_role(
+    user_id: UUID,
+    payload: SetEditorRoleRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> AdminAccountSummary:
+    require_csrf(request, db, auth)
+    require_permission(db, auth.user.id, "manage_account_all")
+    target = db.get(User, user_id)
+    editor_role = db.scalar(select(Role).where(Role.scope == "platform", Role.code == "editor"))
+    if target is None or editor_role is None:
+        raise HTTPException(status_code=404, detail="Account or Editor role not found")
+    if payload.enabled and (not target.is_active or target.archived_at is not None):
+        raise HTTPException(status_code=409, detail="Editor access cannot be granted to an archived account")
+    grant = db.get(PlatformRoleGrant, (target.id, editor_role.id))
+    if payload.enabled and grant is None:
+        db.add(PlatformRoleGrant(user_id=target.id, role_id=editor_role.id, role_scope="platform", granted_by=auth.user.id))
+    elif not payload.enabled and grant is not None:
+        db.delete(grant)
+    add_audit_event(
+        db,
+        "platform_editor_role_granted" if payload.enabled else "platform_editor_role_revoked",
+        "user",
+        actor_user_id=auth.user.id,
+        resource_id=target.id,
+    )
     db.commit()
     return next(item for item in list_admin_accounts(auth, db) if item.user_id == target.id)
 
@@ -3142,6 +3180,265 @@ async def import_curriculum_objectives_csv(
         db.rollback()
         raise HTTPException(status_code=409, detail="A matching curriculum objective was added during this import. Please retry.") from exc
     return CurriculumObjectiveImportResponse(imported=len(new_rows), duplicates_skipped=duplicates_skipped)
+
+
+def shared_question_response(row: SharedQuestion) -> SharedQuestionResponse:
+    return SharedQuestionResponse.model_validate(row, from_attributes=True)
+
+
+def require_shared_library_editor(db: Session, user_id: UUID) -> None:
+    if not user_has_permission(db, user_id, "manage_shared_library"):
+        raise HTTPException(status_code=403, detail="Shared library Editor access is required")
+
+
+@app.get("/api/v1/shared-library/questions", response_model=list[SharedQuestionResponse])
+def list_shared_library_questions(
+    status_filter: str | None = Query(default=None, alias="status", pattern="^(draft|published)$"),
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> list[SharedQuestionResponse]:
+    require_shared_library_editor(db, auth.user.id)
+    query = select(SharedQuestion)
+    if status_filter:
+        query = query.where(SharedQuestion.status == status_filter)
+    rows = db.scalars(query.order_by(SharedQuestion.created_at.desc())).all()
+    return [shared_question_response(row) for row in rows]
+
+
+@app.get("/api/v1/tenants/{tenant_id}/shared-library/questions", response_model=list[SharedQuestionCatalogResponse])
+def list_tenant_shared_library_questions(
+    tenant_id: str,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> list[SharedQuestionCatalogResponse]:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    successor = aliased(SharedQuestion)
+    has_published_successor = select(successor.id).where(successor.supersedes_id == SharedQuestion.id, successor.status == "published").exists()
+    rows = db.scalars(select(SharedQuestion).where(SharedQuestion.status == "published", ~has_published_successor).order_by(SharedQuestion.subject, SharedQuestion.topic, SharedQuestion.created_at.desc())).all()
+    return [SharedQuestionCatalogResponse.model_validate(row, from_attributes=True) for row in rows]
+
+
+@app.post("/api/v1/shared-library/questions", response_model=SharedQuestionResponse, status_code=201)
+def create_shared_library_question(
+    payload: SharedQuestionCreate,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> SharedQuestionResponse:
+    require_csrf(request, db, auth)
+    require_shared_library_editor(db, auth.user.id)
+    row = SharedQuestion(created_by_user_id=auth.user.id, status="draft", **payload.model_dump())
+    db.add(row)
+    db.flush()
+    add_audit_event(db, "shared_question_created", "shared_question", actor_user_id=auth.user.id, resource_id=row.id, details={"subject": row.subject})
+    db.commit()
+    db.refresh(row)
+    return shared_question_response(row)
+
+
+@app.patch("/api/v1/shared-library/questions/{shared_question_id}", response_model=SharedQuestionResponse)
+def update_shared_library_question(
+    shared_question_id: UUID,
+    payload: SharedQuestionCreate,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> SharedQuestionResponse:
+    require_csrf(request, db, auth)
+    require_shared_library_editor(db, auth.user.id)
+    row = db.scalar(select(SharedQuestion).where(SharedQuestion.id == shared_question_id).with_for_update())
+    if row is None:
+        raise HTTPException(status_code=404, detail="Shared question not found")
+    if row.status != "draft":
+        raise HTTPException(status_code=409, detail="Published shared questions are immutable")
+    for key, value in payload.model_dump().items():
+        setattr(row, key, value)
+    add_audit_event(db, "shared_question_updated", "shared_question", actor_user_id=auth.user.id, resource_id=row.id, details={"subject": row.subject})
+    db.commit()
+    db.refresh(row)
+    return shared_question_response(row)
+
+
+@app.post("/api/v1/shared-library/questions/{shared_question_id}/publish", response_model=SharedQuestionResponse)
+def publish_shared_library_question(
+    shared_question_id: UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> SharedQuestionResponse:
+    require_csrf(request, db, auth)
+    require_shared_library_editor(db, auth.user.id)
+    row = db.scalar(select(SharedQuestion).where(SharedQuestion.id == shared_question_id).with_for_update())
+    if row is None:
+        raise HTTPException(status_code=404, detail="Shared question not found")
+    if row.status != "draft":
+        raise HTTPException(status_code=409, detail="Shared question is already published")
+    row.status = "published"
+    row.reviewed_by_user_id = auth.user.id
+    row.published_at = utcnow()
+    add_audit_event(db, "shared_question_published", "shared_question", actor_user_id=auth.user.id, resource_id=row.id, details={"version": row.version})
+    db.commit()
+    db.refresh(row)
+    return shared_question_response(row)
+
+
+@app.post("/api/v1/shared-library/questions/{shared_question_id}/revise", response_model=SharedQuestionResponse, status_code=201)
+def revise_shared_library_question(
+    shared_question_id: UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> SharedQuestionResponse:
+    require_csrf(request, db, auth)
+    require_shared_library_editor(db, auth.user.id)
+    source = db.scalar(select(SharedQuestion).where(SharedQuestion.id == shared_question_id, SharedQuestion.status == "published"))
+    if source is None:
+        raise HTTPException(status_code=404, detail="Published shared question not found")
+    revision = SharedQuestion(
+        created_by_user_id=auth.user.id,
+        supersedes_id=source.id,
+        title=source.title,
+        subject=source.subject,
+        topic=source.topic,
+        subtopic=source.subtopic,
+        learning_objective=source.learning_objective,
+        question_text=source.question_text,
+        answer_type=source.answer_type,
+        choices=source.choices,
+        answer_key=source.answer_key,
+        explanation=source.explanation,
+        year_levels=source.year_levels,
+        difficulty_level=source.difficulty_level,
+        use_for_exercise=source.use_for_exercise,
+        use_for_test=source.use_for_test,
+        version=source.version + 1,
+        status="draft",
+    )
+    db.add(revision)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A new version already exists for this shared question") from exc
+    add_audit_event(db, "shared_question_revision_created", "shared_question", actor_user_id=auth.user.id, resource_id=revision.id, details={"supersedes_id": str(source.id), "version": revision.version})
+    db.commit()
+    db.refresh(revision)
+    return shared_question_response(revision)
+
+
+@app.post("/api/v1/tenants/{tenant_id}/questions/{question_id}/share", response_model=SharedQuestionResponse, status_code=201)
+def submit_question_to_shared_library(
+    tenant_id: str,
+    question_id: str,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> SharedQuestionResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    question_uuid = parse_tenant_id(question_id)
+    require_csrf(request, db, auth)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    row = db.scalar(select(Question).where(Question.id == question_uuid, Question.tenant_id == tenant_uuid))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Question not found")
+    if row.status != "approved":
+        raise HTTPException(status_code=409, detail="Only approved questions can be submitted to the shared library")
+    existing = db.scalar(select(SharedQuestion).where(SharedQuestion.source_tenant_id == tenant_uuid, SharedQuestion.source_question_id == row.id))
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="This question has already been submitted to the shared library")
+    set_row = db.scalar(select(QuestionSet).where(QuestionSet.id == row.question_set_id, QuestionSet.tenant_id == tenant_uuid))
+    if set_row is None:
+        raise HTTPException(status_code=404, detail="Question set not found")
+    shared = SharedQuestion(
+        source_tenant_id=tenant_uuid,
+        source_question_id=row.id,
+        created_by_user_id=auth.user.id,
+        title=set_row.title,
+        subject=set_row.subject,
+        topic=set_row.topic,
+        subtopic=set_row.subtopic,
+        learning_objective=set_row.learning_objective,
+        question_text=row.question_text,
+        answer_type=row.answer_type,
+        choices=row.choices,
+        answer_key=row.answer_key,
+        explanation=row.explanation,
+        year_levels=row.year_levels,
+        difficulty_level=row.difficulty_level,
+        use_for_exercise=row.use_for_exercise,
+        use_for_test=row.use_for_test,
+        status="draft",
+    )
+    db.add(shared)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This question has already been submitted to the shared library") from exc
+    add_audit_event(db, "question_shared_library_submitted", "question", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=row.id)
+    db.commit()
+    db.refresh(shared)
+    return shared_question_response(shared)
+
+
+@app.post("/api/v1/tenants/{tenant_id}/shared-library/questions/{shared_question_id}/adopt", response_model=SharedQuestionAdoptResponse, status_code=201)
+def adopt_shared_library_question(
+    tenant_id: str,
+    shared_question_id: UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_auth),
+    db: Session = Depends(get_db),
+) -> SharedQuestionAdoptResponse:
+    tenant_uuid = parse_tenant_id(tenant_id)
+    require_csrf(request, db, auth)
+    require_teacher_question_bank_access(db, auth.user.id, tenant_uuid)
+    shared = db.scalar(select(SharedQuestion).where(SharedQuestion.id == shared_question_id, SharedQuestion.status == "published"))
+    if shared is None:
+        raise HTTPException(status_code=404, detail="Published shared question not found")
+    existing = db.scalar(select(Question).where(Question.tenant_id == tenant_uuid, Question.source_shared_question_id == shared.id))
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="This shared question is already in the organization bank")
+    set_row = QuestionSet(
+        tenant_id=tenant_uuid,
+        created_by_user_id=auth.user.id,
+        title=f"Shared · {shared.title}"[:160],
+        subject=shared.subject,
+        topic=shared.topic,
+        subtopic=shared.subtopic,
+        learning_objective=shared.learning_objective,
+        year_levels=shared.year_levels,
+        difficulty_level=shared.difficulty_level,
+        status="published",
+        schema_version=f"shared-library.v{shared.version}",
+        provider_model="shared-library",
+        generation_duration_ms=0,
+    )
+    db.add(set_row)
+    db.flush()
+    question = Question(
+        tenant_id=tenant_uuid,
+        question_set_id=set_row.id,
+        position=1,
+        question_text=shared.question_text,
+        answer_type=shared.answer_type,
+        choices=shared.choices,
+        answer_key=shared.answer_key,
+        explanation=shared.explanation,
+        year_levels=shared.year_levels,
+        difficulty_level=shared.difficulty_level,
+        use_for_exercise=shared.use_for_exercise,
+        use_for_test=shared.use_for_test,
+        status="approved",
+        source_shared_question_id=shared.id,
+        approved_by_user_id=auth.user.id,
+        approved_at=utcnow(),
+    )
+    db.add(question)
+    db.flush()
+    add_audit_event(db, "shared_question_adopted", "question", actor_user_id=auth.user.id, tenant_id=tenant_uuid, resource_id=question.id, details={"shared_question_id": str(shared.id), "shared_version": shared.version})
+    db.commit()
+    return SharedQuestionAdoptResponse(shared_question_id=shared.id, question_id=question.id, question_set_id=set_row.id)
 
 
 @app.get("/api/v1/tenants/{tenant_id}/questions", response_model=QuestionBankPage)

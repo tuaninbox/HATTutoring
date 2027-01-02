@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FeedbackToast } from "./FeedbackToast";
 import { SelectableSortableTable } from "./SelectableSortableTable";
@@ -29,9 +29,10 @@ type GeneratedQuestion = { id: string; position: number; question_text: string; 
 type GeneratedQuestionSet = { id: string; title: string; subject: QuestionAnalysis["subject"]; topic: string; subtopic: string; learning_objective: string; year_levels: number[]; difficulty_level: number; status: "draft" | "published" | "archived"; questions: GeneratedQuestion[] };
 type CurriculumObjective = { id: string; subject: QuestionAnalysis["subject"]; year_level: number; topic: string; subtopic: string; objective: string };
 type ReviewQuestion = GeneratedQuestion & { status: "draft" | "approved"; teacher_feedback: string | null; set_title: string | null; subject: QuestionAnalysis["subject"] | null; topic: string | null };
+type SharedLibraryQuestion = { id: string; source_tenant_id: string | null; source_question_id: string | null; created_by_user_id: string | null; reviewed_by_user_id: string | null; title: string; subject: QuestionAnalysis["subject"]; topic: string; subtopic: string; learning_objective: string; question_text: string; answer_type: GeneratedQuestion["answer_type"]; choices: string[]; answer_key: string; explanation: string; year_levels: number[]; difficulty_level: number; use_for_exercise: boolean; use_for_test: boolean; status: "draft" | "published"; version: number; created_at: string; published_at: string | null };
 type BackupJob = { id: string; kind: "backup" | "restore"; status: "queued" | "running" | "succeeded" | "failed" | "expired"; requested_at: string; started_at: string | null; completed_at: string | null; source_backup_id: string | null; size_bytes: number | null; message: string | null };
 type BackupAdministration = { schedule: { enabled: boolean; interval_hours: number; retention_days: number; next_backup_at: string | null }; jobs: BackupJob[] };
-type Section = "overview" | "accounts" | "audit" | "organizations" | "administration" | "settings" | "learn" | "exercise" | "test" | "question-bank" | "learning-report";
+type Section = "overview" | "accounts" | "audit" | "organizations" | "administration" | "settings" | "learn" | "exercise" | "test" | "question-bank" | "shared-library" | "learning-report";
 type TenantAccount = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; year_level: number | null; copy_content_allowed: boolean; exercise_pdf_export_allowed: boolean; is_active: boolean; archived_at: string | null; linked_accounts: string[] };
 type TenantAccountTable = { items: TenantAccount[]; total: number; offset: number; limit: number };
 type AccountRow = { user_id: string; username: string; first_name: string; last_name: string; email: string | null; role_codes: string[]; organization_name: string; linked_accounts: string[]; is_active: boolean; archived_at: string | null };
@@ -82,6 +83,14 @@ function auditActivityLabel(event: AuditEvent): string {
     logout: "Signed out",
     backup_requested: "Requested database backup",
     backup_restore_requested: "Requested database restore",
+    platform_editor_role_granted: "Granted shared-library Editor access",
+    platform_editor_role_revoked: "Removed shared-library Editor access",
+    question_shared_library_submitted: "Submitted question to shared library",
+    shared_question_created: "Created shared-library question draft",
+    shared_question_updated: "Edited shared-library question draft",
+    shared_question_published: "Published shared-library question",
+    shared_question_revision_created: "Created shared-question revision",
+    shared_question_adopted: "Added shared question to organization bank",
   };
   return labels[event.action] ?? event.action.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase());
 }
@@ -97,7 +106,7 @@ function auditDetailsLabel(details: Record<string, unknown> | null): string | nu
 }
 
 type LearningRole = "teacher" | "parent" | "student";
-type QuestionBankTab = "topics" | "generate" | "import" | "drafts" | "approved";
+type QuestionBankTab = "topics" | "generate" | "import" | "drafts" | "approved" | "shared";
 
 function LearningWorkspace({
   section,
@@ -133,6 +142,8 @@ function LearningWorkspace({
   const [busyAction, setBusyAction] = useState<"analyze" | "generate" | null>(null);
   const [curriculumObjectives, setCurriculumObjectives] = useState<CurriculumObjective[]>([]);
   const [reviewQuestions, setReviewQuestions] = useState<ReviewQuestion[]>([]);
+  const [sharedQuestions, setSharedQuestions] = useState<SharedLibraryQuestion[]>([]);
+  const [sharedQuestionIds, setSharedQuestionIds] = useState<string[]>([]);
   const [bulkUseForExercise, setBulkUseForExercise] = useState(true);
   const [bulkUseForTest, setBulkUseForTest] = useState(true);
   const [bulkApproving, setBulkApproving] = useState(false);
@@ -145,6 +156,19 @@ function LearningWorkspace({
   const title = section === "question-bank" ? "Question bank" : section === "learning-report" ? "Learning report" : section[0].toUpperCase() + section.slice(1);
   const isLearningActivity = section === "learn" || section === "exercise" || section === "test";
   const subjects = ["Math", "English", "Science"];
+
+  useEffect(() => {
+    if (role !== "teacher" || section !== "question-bank" || !tenantId) return;
+    if (questionBankTab === "topics") {
+      void fetch(`/api/v1/tenants/${tenantId}/curriculum-objectives`).then(async (response) => { if (!response.ok) throw new Error(await readError(response)); setCurriculumObjectives(await response.json() as CurriculumObjective[]); }).catch((cause) => setGenerationError(cause instanceof Error ? cause.message : "Could not load curriculum topics."));
+    }
+    if (questionBankTab === "drafts" || questionBankTab === "approved") {
+      void fetch(`/api/v1/tenants/${tenantId}/questions?status=${questionBankTab}`).then(async (response) => { if (!response.ok) throw new Error(await readError(response)); const page = await response.json() as { items: ReviewQuestion[] }; setReviewQuestions(page.items); }).catch((cause) => setGenerationError(cause instanceof Error ? cause.message : "Could not load review questions."));
+    }
+    if (questionBankTab === "shared") {
+      void fetch(`/api/v1/tenants/${tenantId}/shared-library/questions`).then(async (response) => { if (!response.ok) throw new Error(await readError(response)); setSharedQuestions(await response.json() as SharedLibraryQuestion[]); }).catch((cause) => setGenerationError(cause instanceof Error ? cause.message : "Could not load shared questions."));
+    }
+  }, [role, section, questionBankTab, tenantId]);
 
   function generationPayload() {
     return {
@@ -213,6 +237,11 @@ function LearningWorkspace({
         const page = await response.json() as { items: ReviewQuestion[] };
         setReviewQuestions(page.items);
       }
+      if (tab === "shared") {
+        const response = await fetch(`/api/v1/tenants/${tenantId}/shared-library/questions`);
+        if (!response.ok) throw new Error(await readError(response));
+        setSharedQuestions(await response.json() as SharedLibraryQuestion[]);
+      }
     } catch (cause) {
       setGenerationError(cause instanceof Error ? cause.message : "Could not load question bank data.");
     }
@@ -276,6 +305,25 @@ function LearningWorkspace({
       await openQuestionBankTab("drafts");
       setFormMessage("Question approved and added to the approved bank.");
     } catch (cause) { setGenerationError(cause instanceof Error ? cause.message : "Could not approve this question."); }
+  }
+
+  async function shareQuestion(question: ReviewQuestion) {
+    setGenerationError(""); setFormMessage("");
+    try {
+      const response = await fetch(`/api/v1/tenants/${tenantId}/questions/${question.id}/share`, { method: "POST", headers: { "X-CSRF-Token": csrfToken } });
+      if (!response.ok) throw new Error(await readError(response));
+      setSharedQuestionIds((current) => [...current, question.id]);
+      setFormMessage("Submitted to the shared library for Editor review.");
+    } catch (cause) { setGenerationError(cause instanceof Error ? cause.message : "Could not share this question."); }
+  }
+
+  async function adoptSharedQuestion(question: SharedLibraryQuestion) {
+    setGenerationError(""); setFormMessage("");
+    try {
+      const response = await fetch(`/api/v1/tenants/${tenantId}/shared-library/questions/${question.id}/adopt`, { method: "POST", headers: { "X-CSRF-Token": csrfToken } });
+      if (!response.ok) throw new Error(await readError(response));
+      setFormMessage("Question added to your organization’s approved bank.");
+    } catch (cause) { setGenerationError(cause instanceof Error ? cause.message : "Could not add shared question."); }
   }
 
   function applyUsageToAllDraftQuestions() {
@@ -356,13 +404,17 @@ function LearningWorkspace({
     return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">Import questions</h1><p className="muted">Upload a CSV question bank. Imported items stay in drafts until reviewed.</p></div></div><form className="learning-card" onSubmit={(event) => void importQuestionCsv(event)}><h2>CSV format</h2><p className="muted">Required headers: question_text, answer_type, answer_key, explanation, year_levels, difficulty_level, subject, topic, subtopic, learning_objective. Use semicolons between year levels and vertical bars between choices.</p><label>CSV file<input type="file" accept=".csv,text/csv" onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)} required /></label><button className="button" type="submit" disabled={!csvFile}>Import as drafts</button></form>{generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}</section>;
   }
 
+  if (role === "teacher" && section === "question-bank" && questionBankTab === "shared") {
+    return <section className="panel learning-workspace" aria-labelledby="learning-page-title"><div className="section-heading"><div><h1 id="learning-page-title">Shared question library</h1><p className="muted">Adopt published questions into {organizationName ?? "your organization"}; adopted copies remain organization-owned.</p></div></div>{sharedQuestions.length ? <div className="learning-topic-list shared-question-list">{sharedQuestions.map((question) => <article key={question.id}><span>{question.subject} · {question.topic} · Year {question.year_levels.join(", ")}</span><h3>{question.title}</h3><p>{question.question_text}</p><p><strong>Answer:</strong> {question.answer_key}</p><p>{question.explanation}</p><p className="question-usage-summary">Use: {question.use_for_exercise && question.use_for_test ? "Exercise and Test" : question.use_for_exercise ? "Exercise" : "Test"} · Version {question.version}</p><div className="learning-actions"><button className="button" type="button" onClick={() => void adoptSharedQuestion(question)}>Add to organization bank</button></div></article>)}</div> : <div className="learning-empty-state"><h2>No published shared questions</h2><p>Questions appear here after an Editor reviews and publishes them.</p></div>}{generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}</section>;
+  }
+
   if (role === "teacher" && section === "question-bank" && (questionBankTab === "drafts" || questionBankTab === "approved")) {
     const drafts = reviewQuestions.filter((question) => question.status === "draft");
     return (
       <section className="panel learning-workspace" aria-labelledby="learning-page-title">
         <div className="section-heading"><div><h1 id="learning-page-title">{questionBankTab === "drafts" ? "Draft questions" : "Approved questions"}</h1><p className="muted">{questionBankTab === "drafts" ? "Review each question's allowed use, then approve individually or in bulk." : "Questions approved for the organization question bank."}</p></div></div>
         {questionBankTab === "drafts" && drafts.length > 0 && <section className="question-bulk-panel" aria-label="Bulk question approval"><div><h2>Bulk approval</h2><p className="muted">Choose the use for every draft below, apply it, then approve them together.</p></div><fieldset className="question-usage-options"><legend>Apply usage to all drafts</legend><label><input type="checkbox" checked={bulkUseForExercise} onChange={(event) => setBulkUseForExercise(event.target.checked)} />Exercise</label><label><input type="checkbox" checked={bulkUseForTest} onChange={(event) => setBulkUseForTest(event.target.checked)} />Test</label></fieldset><div className="learning-actions"><button className="button button-quiet" type="button" onClick={applyUsageToAllDraftQuestions}>Apply to all drafts</button><button className="button" type="button" disabled={bulkApproving} onClick={() => void approveAllDraftQuestions()}>{bulkApproving ? "Approving…" : `Approve all ${drafts.length} drafts`}</button></div></section>}
-        {reviewQuestions.length ? <div className="learning-topic-list">{reviewQuestions.map((question) => <article key={question.id}><span>{question.set_title} · {question.subject} · {question.topic} · Year {question.year_levels.join(", ")}</span>{questionBankTab === "drafts" ? <><label>Question<textarea rows={3} value={question.question_text} onChange={(event) => updateReviewQuestion(question.id, { question_text: event.target.value })} /></label><label>Choices <small>Separate choices with |; leave blank for text/numeric.</small><input value={question.choices.join(" | ")} onChange={(event) => updateReviewQuestion(question.id, { choices: event.target.value.split("|").map((choice) => choice.trim()).filter(Boolean) })} /></label><div className="learning-inline-fields"><label>Answer key<input value={question.answer_key} onChange={(event) => updateReviewQuestion(question.id, { answer_key: event.target.value })} /></label><label>Year levels <small>One or two, separated by commas.</small><input value={question.year_levels.join(", ")} onChange={(event) => updateReviewQuestion(question.id, { year_levels: event.target.value.split(",").map((level) => Number(level.trim())).filter((level) => level >= 1 && level <= 12).slice(0, 2) })} /></label></div><label>Explanation<textarea rows={2} value={question.explanation} onChange={(event) => updateReviewQuestion(question.id, { explanation: event.target.value })} /></label><fieldset className="question-usage-options"><legend>Use this question for</legend><label><input type="checkbox" checked={question.use_for_exercise} onChange={(event) => setQuestionUsage(question.id, "exercise", event.target.checked)} />Exercise</label><label><input type="checkbox" checked={question.use_for_test} onChange={(event) => setQuestionUsage(question.id, "test", event.target.checked)} />Test</label></fieldset><label>Review notes<textarea rows={2} value={questionFeedback[question.id] ?? question.teacher_feedback ?? ""} onChange={(event) => setQuestionFeedback({ ...questionFeedback, [question.id]: event.target.value })} /></label><div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void saveQuestionFeedback(question)}>Save draft</button><button className="button" type="button" onClick={() => void approveQuestion(reviewQuestions.find((item) => item.id === question.id) ?? question)}>Approve question</button></div></> : <><h3>{question.question_text}</h3>{question.choices.length > 0 && <p>Choices: {question.choices.join(" · ")}</p>}<p><strong>Answer:</strong> {question.answer_key}</p><p>{question.explanation}</p><p className="question-usage-summary">Used for: {question.use_for_exercise && question.use_for_test ? "Exercise and Test" : question.use_for_exercise ? "Exercise" : "Test"}</p></>}</article>)}</div> : <div className="learning-empty-state"><h2>No {questionBankTab === "drafts" ? "draft" : "approved"} questions yet</h2><p>{questionBankTab === "drafts" ? "Generate questions or import a CSV to start a review queue." : "Approved questions will appear here."}</p></div>}
+        {reviewQuestions.length ? <div className="learning-topic-list">{reviewQuestions.map((question) => <article key={question.id}><span>{question.set_title} · {question.subject} · {question.topic} · Year {question.year_levels.join(", ")}</span>{questionBankTab === "drafts" ? <><label>Question<textarea rows={3} value={question.question_text} onChange={(event) => updateReviewQuestion(question.id, { question_text: event.target.value })} /></label><label>Choices <small>Separate choices with |; leave blank for text/numeric.</small><input value={question.choices.join(" | ")} onChange={(event) => updateReviewQuestion(question.id, { choices: event.target.value.split("|").map((choice) => choice.trim()).filter(Boolean) })} /></label><div className="learning-inline-fields"><label>Answer key<input value={question.answer_key} onChange={(event) => updateReviewQuestion(question.id, { answer_key: event.target.value })} /></label><label>Year levels <small>One or two, separated by commas.</small><input value={question.year_levels.join(", ")} onChange={(event) => updateReviewQuestion(question.id, { year_levels: event.target.value.split(",").map((level) => Number(level.trim())).filter((level) => level >= 1 && level <= 12).slice(0, 2) })} /></label></div><label>Explanation<textarea rows={2} value={question.explanation} onChange={(event) => updateReviewQuestion(question.id, { explanation: event.target.value })} /></label><fieldset className="question-usage-options"><legend>Use this question for</legend><label><input type="checkbox" checked={question.use_for_exercise} onChange={(event) => setQuestionUsage(question.id, "exercise", event.target.checked)} />Exercise</label><label><input type="checkbox" checked={question.use_for_test} onChange={(event) => setQuestionUsage(question.id, "test", event.target.checked)} />Test</label></fieldset><label>Review notes<textarea rows={2} value={questionFeedback[question.id] ?? question.teacher_feedback ?? ""} onChange={(event) => setQuestionFeedback({ ...questionFeedback, [question.id]: event.target.value})} /></label><div className="learning-actions"><button className="button button-quiet" type="button" onClick={() => void saveQuestionFeedback(question)}>Save draft</button><button className="button" type="button" onClick={() => void approveQuestion(reviewQuestions.find((item) => item.id === question.id) ?? question)}>Approve question</button></div></> : <><h3>{question.question_text}</h3>{question.choices.length > 0 && <p>Choices: {question.choices.join(" · ")}</p>}<p><strong>Answer:</strong> {question.answer_key}</p><p>{question.explanation}</p><p className="question-usage-summary">Used for: {question.use_for_exercise && question.use_for_test ? "Exercise and Test" : question.use_for_exercise ? "Exercise" : "Test"}</p>{question.status === "approved" && <div className="learning-actions"><button className="button button-quiet" type="button" disabled={sharedQuestionIds.includes(question.id)} onClick={() => void shareQuestion(question)}>{sharedQuestionIds.includes(question.id) ? "Submitted for review" : "Share to library"}</button></div>}</>}</article>)}</div> : <div className="learning-empty-state"><h2>No {questionBankTab === "drafts" ? "draft" : "approved"} questions yet</h2><p>{questionBankTab === "drafts" ? "Generate questions or import a CSV to start a review queue." : "Approved questions will appear here."}</p></div>}
         {generationError && <p className="learning-form-message error" role="alert">{generationError}</p>}{formMessage && <p className="learning-form-message" role="status">{formMessage}</p>}
       </section>
     );
@@ -445,6 +497,97 @@ function LearningWorkspace({
   }
 
   return null;
+}
+
+function SharedLibraryWorkspace({ editor, tenantId, csrfToken }: { editor: boolean; tenantId: string; csrfToken: string }) {
+  const blankForm = { title: "", subject: "math" as QuestionAnalysis["subject"], topic: "", subtopic: "", learning_objective: "", question_text: "", answer_type: "multiple_choice" as GeneratedQuestion["answer_type"], choices: "", answer_key: "", explanation: "", year_levels: "4", difficulty_level: 3, use_for_exercise: true, use_for_test: true };
+  const [items, setItems] = useState<SharedLibraryQuestion[]>([]);
+  const [status, setStatus] = useState<"draft" | "published">(editor ? "draft" : "published");
+  const [form, setForm] = useState(blankForm);
+  const [editingId, setEditingId] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const path = editor ? `/api/v1/shared-library/questions?status=${status}` : `/api/v1/tenants/${tenantId}/shared-library/questions`;
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(await readError(response));
+    setItems(await response.json() as SharedLibraryQuestion[]);
+  }, [editor, status, tenantId]);
+
+  useEffect(() => { void refresh().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load shared library.")); }, [refresh]);
+
+  function editItem(item: SharedLibraryQuestion) {
+    setEditingId(item.id);
+    setForm({ title: item.title, subject: item.subject, topic: item.topic, subtopic: item.subtopic, learning_objective: item.learning_objective, question_text: item.question_text, answer_type: item.answer_type, choices: item.choices.join(" | "), answer_key: item.answer_key, explanation: item.explanation, year_levels: item.year_levels.join(", "), difficulty_level: item.difficulty_level, use_for_exercise: item.use_for_exercise, use_for_test: item.use_for_test });
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!form.use_for_exercise && !form.use_for_test) { setError("Choose Exercise, Test, or both."); return; }
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const payload = { ...form, choices: form.choices.split("|").map((value) => value.trim()).filter(Boolean), year_levels: form.year_levels.split(",").map((value) => Number(value.trim())).filter((value) => Number.isInteger(value) && value >= 1 && value <= 12) };
+      const response = await fetch(editingId ? `/api/v1/shared-library/questions/${editingId}` : "/api/v1/shared-library/questions", { method: editingId ? "PATCH" : "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken }, body: JSON.stringify(payload) });
+      if (!response.ok) throw new Error(await readError(response));
+      setForm(blankForm); setEditingId(""); setMessage(editingId ? "Shared draft saved." : "Shared draft created."); await refresh();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save shared question."); }
+    finally { setBusy(false); }
+  }
+
+  async function publish(item: SharedLibraryQuestion) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(`/api/v1/shared-library/questions/${item.id}/publish`, { method: "POST", headers: { "X-CSRF-Token": csrfToken } });
+      if (!response.ok) throw new Error(await readError(response));
+      setMessage("Question published to the shared library."); await refresh();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not publish shared question."); }
+    finally { setBusy(false); }
+  }
+
+  async function revise(item: SharedLibraryQuestion) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(`/api/v1/shared-library/questions/${item.id}/revise`, { method: "POST", headers: { "X-CSRF-Token": csrfToken } });
+      if (!response.ok) throw new Error(await readError(response));
+      const created = await response.json() as SharedLibraryQuestion;
+      setStatus("draft");
+      editItem(created);
+      setMessage(`Version ${created.version} draft created for review.`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not create a shared revision."); }
+    finally { setBusy(false); }
+  }
+
+  async function adopt(item: SharedLibraryQuestion) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(`/api/v1/tenants/${tenantId}/shared-library/questions/${item.id}/adopt`, { method: "POST", headers: { "X-CSRF-Token": csrfToken } });
+      if (!response.ok) throw new Error(await readError(response));
+      setMessage("Question added to your organization’s approved bank.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add shared question."); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="panel learning-workspace" aria-labelledby="shared-library-title">
+    <div className="section-heading"><div><h1 id="shared-library-title">Shared question library</h1><p className="muted">{editor ? "Create and review shared drafts before publishing them to organizations." : "Adopt reviewed questions into your organization’s question bank."}</p></div></div>
+    {editor && <div className="question-bank-nav" aria-label="Shared question status">{(["draft", "published"] as const).map((value) => <button key={value} type="button" className={status === value ? "active" : ""} onClick={() => setStatus(value)}>{value === "draft" ? "Review drafts" : "Published"}</button>)}</div>}
+    {editor && status === "draft" && <form className="learning-card shared-question-form" onSubmit={(event) => void save(event)}>
+      <h2>{editingId ? "Review shared draft" : "Create shared question"}</h2>
+      <label>Title<input required maxLength={160} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></label>
+      <div className="learning-inline-fields"><label>Subject<select value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value as QuestionAnalysis["subject"] })}>{["math", "english", "science", "chemistry", "physics"].map((value) => <option key={value} value={value}>{value}</option>)}</select></label><label>Year levels<input required value={form.year_levels} onChange={(event) => setForm({ ...form, year_levels: event.target.value })} /></label></div>
+      <div className="learning-inline-fields"><label>Topic<input required maxLength={120} value={form.topic} onChange={(event) => setForm({ ...form, topic: event.target.value })} /></label><label>Subtopic<input required maxLength={120} value={form.subtopic} onChange={(event) => setForm({ ...form, subtopic: event.target.value })} /></label></div>
+      <label>Learning objective<textarea required maxLength={500} value={form.learning_objective} onChange={(event) => setForm({ ...form, learning_objective: event.target.value })} /></label>
+      <label>Question<textarea required maxLength={10000} value={form.question_text} onChange={(event) => setForm({ ...form, question_text: event.target.value })} /></label>
+      <div className="learning-inline-fields"><label>Answer type<select value={form.answer_type} onChange={(event) => setForm({ ...form, answer_type: event.target.value as GeneratedQuestion["answer_type"] })}>{["multiple_choice", "short_text", "numeric", "true_false"].map((value) => <option key={value} value={value}>{value.replaceAll("_", " ")}</option>)}</select></label><label>Choices<input value={form.choices} onChange={(event) => setForm({ ...form, choices: event.target.value })} /></label></div>
+      <div className="learning-inline-fields"><label>Answer key<input required value={form.answer_key} onChange={(event) => setForm({ ...form, answer_key: event.target.value })} /></label><label>Difficulty (1–5)<input type="number" min={1} max={5} value={form.difficulty_level} onChange={(event) => setForm({ ...form, difficulty_level: Number(event.target.value) })} /></label></div>
+      <label>Explanation<textarea required maxLength={10000} value={form.explanation} onChange={(event) => setForm({ ...form, explanation: event.target.value })} /></label>
+      <fieldset className="question-usage-options"><legend>Allowed use</legend><label><input type="checkbox" checked={form.use_for_exercise} onChange={(event) => setForm({ ...form, use_for_exercise: event.target.checked })} />Exercise</label><label><input type="checkbox" checked={form.use_for_test} onChange={(event) => setForm({ ...form, use_for_test: event.target.checked })} />Test</label></fieldset>
+      <div className="learning-actions"><button type="submit" className="button" disabled={busy}>{busy ? "Saving…" : editingId ? "Save draft" : "Create draft"}</button><button type="button" className="button button-quiet" onClick={() => { setEditingId(""); setForm(blankForm); }}>Clear</button></div>
+    </form>}
+    {items.length ? <div className="learning-topic-list shared-question-list">{items.map((item) => <article key={item.id}><span>{item.subject} · {item.topic} · Year {item.year_levels.join(", ")} · {item.status}{editor ? item.source_question_id ? " · Organization submission" : " · Editor-created" : ""}</span><h3>{item.title}</h3><p>{item.question_text}</p><p><strong>Answer:</strong> {item.answer_key}</p><p>{item.explanation}</p><p className="question-usage-summary">Use: {item.use_for_exercise && item.use_for_test ? "Exercise and Test" : item.use_for_exercise ? "Exercise" : "Test"} · Version {item.version}</p>{editor && item.status === "draft" ? <div className="learning-actions"><button type="button" className="button button-quiet" onClick={() => editItem(item)}>Review / edit</button><button type="button" className="button" disabled={busy} onClick={() => void publish(item)}>Publish</button></div> : editor ? <div className="learning-actions"><button type="button" className="button button-quiet" disabled={busy} onClick={() => void revise(item)}>Create next version</button></div> : <div className="learning-actions"><button type="button" className="button" disabled={busy} onClick={() => void adopt(item)}>Add to organization bank</button></div>}</article>)}</div> : <div className="learning-empty-state"><h2>{editor ? status === "draft" ? "No shared drafts" : "No published questions" : "No shared questions available"}</h2><p>{editor ? "Create a draft here or review a question submitted by an organization." : "Published library questions will appear here for adoption."}</p></div>}
+    {error && <p className="learning-form-message error" role="alert">{error}</p>}{message && <p className="learning-form-message" role="status">{message}</p>}
+  </section>;
 }
 
 const ACCOUNT_COLUMNS: { key: AccountColumnKey; label: string }[] = [
@@ -540,6 +683,7 @@ export default function Home() {
   const [csrfToken, setCsrfToken] = useState("");
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [accounts, setAccounts] = useState<AdminAccount[]>([]);
+  const [editorTargetId, setEditorTargetId] = useState("");
   const [archives, setArchives] = useState<AdminArchive[]>([]);
   const [tenantAccounts, setTenantAccounts] = useState<TenantAccount[]>([]);
   const [accountTable, setAccountTable] = useState<TenantAccountTable | null>(null);
@@ -647,6 +791,7 @@ export default function Home() {
   }, [columnMenuOpen, questionBankMenuOpen, userMenuOpen]);
 
   const isAdmin = user?.platform_roles.includes("admin") ?? false;
+  const isEditor = user?.platform_roles.includes("editor") ?? false;
   const hasOperatorRole = user?.memberships.some((membership) => membership.roles.includes("operator")) ?? false;
   const hasTeacherRole = user?.memberships.some((membership) => membership.roles.includes("teacher")) ?? false;
   const hasParentRole = user?.memberships.some((membership) => membership.roles.includes("parent")) ?? false;
@@ -684,6 +829,7 @@ export default function Home() {
       { key: "administration" as const, label: "Administration" },
     ] : []),
     ...(user?.can_view_audit ? [{ key: "audit" as const, label: "Audit" }] : []),
+    ...(isEditor ? [{ key: "shared-library" as const, label: "Shared library" }] : []),
     ...learningSections,
   ];
   const allOrganizationRows = accounts
@@ -733,10 +879,13 @@ export default function Home() {
         const current = await getCurrentUser();
         if (!active) return;
         const requestedSection = new URLSearchParams(window.location.search).get("section") as Section | null;
-        if (requestedSection && ["overview", "accounts", "audit", "organizations", "administration", "settings"].includes(requestedSection)) {
+        if (requestedSection && ["overview", "accounts", "audit", "organizations", "administration", "settings", "shared-library"].includes(requestedSection)) {
           const requestedAudit = requestedSection === "audit" && !current?.can_view_audit;
           const requestedAdminOnly = ["administration", "organizations"].includes(requestedSection) && !current?.can_manage_organizations;
-          setSection(requestedAdminOnly || requestedAudit ? "overview" : requestedSection);
+          const requestedEditorOnly = requestedSection === "shared-library" && !current?.platform_roles.includes("editor");
+          setSection(requestedAdminOnly || requestedAudit || requestedEditorOnly ? "overview" : requestedSection);
+        } else if (current?.platform_roles.includes("editor") && !current.platform_roles.includes("admin") && current.memberships.length === 0) {
+          setSection("shared-library");
         }
         setUser(current);
         setEmailDraft(current?.email ?? "");
@@ -954,6 +1103,19 @@ export default function Home() {
     setAccounts(accountItems);
     setArchives(archiveItems);
     if (membershipTenantId && membershipTenantId !== "all") await reloadTenantAccounts(membershipTenantId);
+  }
+
+  async function setAccountEditorAccess(enabled: boolean) {
+    if (!editorTargetId) return;
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/v1/admin/accounts/${editorTargetId}/editor-role`, { method: "PUT", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken }, body: JSON.stringify({ enabled }) });
+      if (!response.ok) throw new Error(await readError(response));
+      const updated = await response.json() as AdminAccount;
+      setAccounts((current) => current.map((account) => account.user_id === updated.user_id ? updated : account));
+      setNotice(enabled ? "Shared library Editor access granted." : "Shared library Editor access removed.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update Editor access."); }
+    finally { setBusy(false); }
   }
 
   async function reloadTenantAccounts(tenantIdToLoad = membershipTenantId) {
@@ -1527,7 +1689,7 @@ export default function Home() {
             {primarySections.map((item) => item.key === "question-bank" ? (
               <div key={item.key} className="section-nav-menu" ref={questionBankMenuRef}>
                 <button type="button" className={section === item.key ? "active" : ""} aria-current={section === item.key ? "page" : undefined} aria-haspopup="menu" aria-expanded={questionBankMenuOpen} onClick={() => setQuestionBankMenuOpen((open) => !open)}>{item.label}<svg className={`section-nav-chevron${questionBankMenuOpen ? " is-open" : ""}`} aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
-                {questionBankMenuOpen && <div className="section-submenu" role="menu" aria-label="Question Bank sections">{([ ["topics", "Topics"], ["generate", "Generate"], ["import", "Import"], ["drafts", "Draft Questions"], ["approved", "Approved Questions"] ] as const).map(([tab, label]) => <button type="button" role="menuitem" key={tab} className={questionBankTab === tab && section === "question-bank" ? "active" : ""} onClick={() => { setQuestionBankTab(tab); setSection("question-bank"); setQuestionBankMenuOpen(false); }}>{label}</button>)}</div>}
+                {questionBankMenuOpen && <div className="section-submenu" role="menu" aria-label="Question Bank sections">{([ ["topics", "Topics"], ["generate", "Generate"], ["import", "Import"], ["drafts", "Draft Questions"], ["approved", "Approved Questions"], ["shared", "Shared library"] ] as const).map(([tab, label]) => <button type="button" role="menuitem" key={tab} className={questionBankTab === tab && section === "question-bank" ? "active" : ""} onClick={() => { setQuestionBankTab(tab); setSection("question-bank"); setQuestionBankMenuOpen(false); }}>{label}</button>)}</div>}
               </div>
             ) : <button key={item.key} type="button" className={section === item.key ? "active" : ""} aria-current={section === item.key ? "page" : undefined} onClick={() => setSection(item.key)}>{item.label}</button>)}
           </nav>
@@ -1570,6 +1732,7 @@ export default function Home() {
               setQuestionBankTab={setQuestionBankTab}
             />
           )}
+          {isEditor && section === "shared-library" && <SharedLibraryWorkspace editor tenantId="" csrfToken={csrfToken} />}
           <section className="panel overview-panel" hidden={section !== "overview"}>
             {overviewAudience === "admin" || overviewAudience === "operator" ? (
               <>
@@ -1730,6 +1893,7 @@ export default function Home() {
               <p className="muted form-intro">
                 {isAdmin ? "View all deployment accounts or choose one organization to narrow the list." : selectedTenantRoles.includes("operator") ? "You can manage accounts in your assigned organization." : "You can manage Parent and Student accounts in your assigned organization."}
               </p>
+              {isAdmin && accounts.length > 0 && <section className="editor-role-panel" aria-label="Shared library Editor access"><div><h3>Shared library Editor access</h3><p className="muted">Grant the platform Editor role to an account that creates and reviews shared questions.</p></div><label>Account<select value={editorTargetId || accounts[0].user_id} onChange={(event) => setEditorTargetId(event.target.value)}>{accounts.map((account) => <option key={account.user_id} value={account.user_id}>{account.username} · {account.first_name} {account.last_name}</option>)}</select></label><button type="button" className="button button-quiet" disabled={busy} onClick={() => void setAccountEditorAccess(!(accounts.find((account) => account.user_id === (editorTargetId || accounts[0].user_id))?.platform_roles.includes("editor") ?? false))}>{accounts.find((account) => account.user_id === (editorTargetId || accounts[0].user_id))?.platform_roles.includes("editor") ? "Remove Editor access" : "Grant Editor access"}</button></section>}
               <div className="account-toolbar">
                 <label>Organization
                   <select value={membershipTenantId} onChange={(event) => { setMembershipTenantId(event.target.value); setAccountOffset(0); }}>

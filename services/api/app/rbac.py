@@ -10,6 +10,7 @@ ROLE_PERMISSIONS: dict[tuple[str, str], tuple[str, ...]] = {
         "manage_account_all",
         "reset_password_all",
     ),
+    ("platform", "editor"): ("manage_shared_library",),
     ("tenant", "operator"): (
         "create_account_tenant",
         "manage_account_tenant",
@@ -28,7 +29,7 @@ ROLE_PERMISSIONS: dict[tuple[str, str], tuple[str, ...]] = {
     ("tenant", "student"): ("do_test_tenant", "view_result_tenant"),
 }
 
-PLATFORM_PERMISSIONS = {"manage_tenant_all", "create_account_all", "manage_account_all", "reset_password_all"}
+PLATFORM_PERMISSIONS = {"manage_tenant_all", "create_account_all", "manage_account_all", "reset_password_all", "manage_shared_library"}
 TENANT_PERMISSIONS = {
     permission
     for role_permissions in ROLE_PERMISSIONS.values()

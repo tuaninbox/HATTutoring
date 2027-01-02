@@ -199,6 +199,8 @@ erDiagram
   TENANT ||--o{ QUESTION_SET : owns
   TEACHER ||--o{ QUESTION_SET : creates
   QUESTION_SET ||--|{ QUESTION : contains
+  SHARED_QUESTION ||--o{ QUESTION : adopted_as
+  SHARED_QUESTION ||--o| SHARED_QUESTION : supersedes
   QUESTION_SET ||--o{ SET_ASSIGNMENT : assigned
   CLASS ||--o{ SET_ASSIGNMENT : receives
   STUDENT ||--o{ SET_ASSIGNMENT : receives
@@ -218,7 +220,7 @@ erDiagram
 - `Tenant`: organization boundary. Tenant-owned rows carry `tenant_id`; related rows must reference records from the same tenant.
 - `User`: global login identity with a globally unique normalized username, first and last names, email, password hash, status, IANA timezone preference (default UTC), validated JSON UI preferences (including visible columns and sort order for each available table), and timestamps. One user may have memberships and one role in each tenant.
 - `TenantMembership`: user-to-tenant membership and status, plus Parent/Student content-copy and exercise-PDF-export permission flags (both default off; staff-managed and not exposed in Parent/Student self-service settings). Tenant roles are granted through the membership and cannot be inferred from client input.
-- `Role`, `Permission`, `RolePermission`, `TenantRoleGrant`, `PlatformRoleGrant`: explicit permission catalog and role grants. `Admin` is a platform-scoped role; `Operator`, `Teacher`, `Parent`, and `Student` are tenant-scoped. Role changes are audited.
+- `Role`, `Permission`, `RolePermission`, `TenantRoleGrant`, `PlatformRoleGrant`: explicit permission catalog and role grants. `Admin` and `Editor` are platform-scoped roles; `Operator`, `Teacher`, `Parent`, and `Student` are tenant-scoped. Editor has only `manage_shared_library`; Admins grant/revoke Editor access. Role changes are audited.
 - `ExternalIdentity`: unique `(provider, subject)` mapping to a user. Email is an attribute, not an external identity key. Account linking requires an authenticated, verified flow.
 - `Teacher`, `Parent`, `Student`: tenant-scoped profile records linked to a global `User`. A user can have more than one tenant profile. `Student` includes an optional Year 1–12 level until set, and minimal learning settings. Without a year level, the student cannot access year-tagged questions.
 - `Class`, `TeacherClass`, `ClassStudent`: tenant-scoped class ownership and enrollment. Enforce tenant consistency on all references. Individual Teacher-to-Student assignment records are not used; Teachers share organization-wide access to Student curriculum reports.
@@ -229,6 +231,7 @@ erDiagram
 - `PreAuthChallenge`: hashed one-use challenge, issue/expiry/consumed timestamps and rate-limit context. Expire after five minutes; never persist the raw cookie or CSRF token.
 - `QuestionSet`: tenant, author, CurriculumObjective reference, optional saved generation prompt, year/difficulty, draft status, archive metadata, and timestamps. Uploaded example bytes are discarded after generation; saved prompt/question text is archived with its tenant data.
 - `Question`: set, order, prompt, answer type, options/answer key/rubric, `use_for_exercise` and `use_for_test` booleans (both default true), status, and validated metadata. A database check constraint requires at least one usage flag to be true. Restrict answer-key access to appropriate server operations. Question selection must check the requested activity against the corresponding usage flag.
+- `SharedQuestion`: platform-scoped question content with optional source tenant/question provenance, creator, reviewing Editor, publication status/time, immutable version number, and optional `supersedes_id` to the prior version. A submitted tenant question creates a separate shared draft. Publishing does not change the source tenant question. Tenant `Question` rows may have a nullable `source_shared_question_id` and are copied from one published shared version on adoption; retain the existing non-null `tenant_id` and same-tenant set foreign key. A unique tenant/source-version constraint prevents adopting the same version twice into one organization.
 - `QuestionYearLevel`: associates a question with one or two Year 1–12 levels; enforce uniqueness per question/year and a maximum of two associated levels in the write service and database transaction.
 - `SetAssignment`: set assigned to a class or student, due/state metadata. Enforce exactly one target type per row.
 - `PracticeSession`: student, assigned set or practice context, start/end and state.
@@ -296,6 +299,15 @@ Base path: `/api/v1`. JSON request/response bodies use snake_case. IDs are opaqu
 | `PATCH /tenants/{tenant_id}/questions/{question_id}` | Teacher | Edit a draft question and record review notes; approved questions cannot be edited through this route. |
 | `POST /tenants/{tenant_id}/questions/{question_id}/approve` | Teacher | Approve one draft question and record approver/time. Does not assign or publish it to students. |
 | `POST /tenants/{tenant_id}/questions/approve-bulk` | Teacher | Atomically validate and approve 1–500 tenant-scoped draft questions, saving each question's exercise/test usage and approval metadata; reject the request if any ID is outside the tenant or is not a draft. Audit the bulk action and aggregate counts without logging question content. |
+| `POST /tenants/{tenant_id}/questions/{question_id}/share` | Teacher | Copy an approved tenant question and its curriculum metadata into a platform shared-library draft with source provenance; do not change the tenant question. |
+| `GET /shared-library/questions?tenant_id=...` | Teacher in the specified organization | List published shared questions available for adoption; no drafts or source tenant identities are exposed. |
+| `GET /shared-library/questions?status=draft|published` | Editor | List shared drafts for review or published versions. |
+| `POST /shared-library/questions` | Editor | Create a platform-scoped shared-question draft. |
+| `PATCH /shared-library/questions/{shared_question_id}` | Editor | Edit a shared draft; published versions are immutable. |
+| `POST /shared-library/questions/{shared_question_id}/publish` | Editor | Record the reviewing Editor and publication time; make the immutable version available to organizations. |
+| `POST /shared-library/questions/{shared_question_id}/revise` | Editor | Create the next draft version linked to the published version. |
+| `POST /tenants/{tenant_id}/shared-library/questions/{shared_question_id}/adopt` | Teacher | Copy one published version into the tenant's approved question bank and record provenance. Later shared revisions do not mutate this copy. |
+| `PUT /admin/accounts/{user_id}/editor-role` | Admin | Grant or revoke the platform Editor role and audit the role change. |
 | `POST /tenants/{tenant_id}/question-sets/import-csv` | Teacher | Validate a CSV file of 1–200 rows and save its questions as a draft set. |
 | `GET /tenants/{tenant_id}/question-sets/{set_id}` | Author/assigned teacher; student only when assigned and in practice context | Returns fields allowed to caller; student visibility is also limited to questions tagged for their year level or lower; never leaks answer keys to student before appropriate point. |
 | `POST /tenants/{tenant_id}/question-sets/{set_id}/assignments` | Author/authorized teacher | Assign to own tenant class or permitted student; relationship checked on every target. |
