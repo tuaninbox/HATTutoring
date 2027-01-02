@@ -16,7 +16,7 @@ The application must support multiple tenant organizations within a deployment. 
 
 ## Signed-In Application Shell and Overview
 
-Admin, Operator, and Teacher pages use the same primary navigation on the top-bar line as the AI Tutor brand and signed-in account menu. Order the available staff items as **Overview**, **Accounts**, **Organizations**, **Administration**, **Audit**. Admins with the `manage_tenant_all` permission see all five; Operators see Overview, Accounts, and Audit; Teachers see Overview and Accounts. Teachers also see **Learn**, **Exercise**, **Test**, **Question Bank**, and **Reports** in this same top-bar menu. Students see Learn, Exercise, Test, and My report in the same menu; Parents see Reports. Do not place tutoring sections in a separate menu row. Organizations contains inline organization management. Administration contains deployment backup/restore controls. The API returns the organization-management and audit capabilities to the client and enforces permissions on each endpoint. Users without a capability do not receive its menu item. Navigation text is two pixels larger than its previous size. Parent and Student pages show the role-specific welcome section without staff account-management navigation. The top-right signed-in user menu remains available to every role and uses a chevron icon. Pages do not use eyebrow headers. Navigation visibility never grants access by itself; FastAPI continues to authorize every data request and action.
+Admin, Operator, and Teacher pages use the same primary navigation on the top-bar line as the AI Tutor brand and signed-in account menu. Keep the staff items Overview, Accounts, Organizations, Administration, and Audit within their existing role scopes. Teachers additionally see **Curriculum**, **Question Bank**, and **Reports**. Curriculum expands to **Topics** and **Teach**. Question Bank expands to **Generate**, **Import**, **Draft Questions**, and **Approved Questions**; it does not contain curriculum topic management. Students see only **Learn** and **Report**. Parents see **Reports**. Organizations contains inline organization management; Administration contains deployment backup/restore controls. The API returns the organization-management and audit capabilities to the client and enforces permissions on each endpoint. Users without a capability do not receive its menu item. Navigation text is two pixels larger than its previous size. Parent and Student pages show the role-specific welcome section without staff account-management navigation. The top-right signed-in user menu remains available to every role and uses a chevron icon. Pages do not use eyebrow headers. Navigation visibility never grants access by itself; FastAPI continues to authorize every data request and action.
 
 Overview content is determined by the signed-in role and stays inside that role's authorized scope:
 
@@ -109,11 +109,11 @@ Capabilities:
 - Link or unlink Parent/Student relationships within the Teacher's organization, with the same guardian verification and consent attestation required when linking. Admins and Operators retain link and unlink controls within their organization scope.
 - Parent accounts may be provisioned before a child link exists; access to student data remains unavailable until the guardian link is verified and consented. Student activation remains gated on that workflow.
 - Initiate password resets for Parent and Student accounts within their tenant.
-- Create practice sets
-- Paste sample questions
-- Generate similar questions
-- Assign question sets
-- Use the tutoring navigation sections **Learn**, **Exercise**, and **Test**. Learn presents lessons; Exercise supports practice; Test presents an assessment.
+- Use Curriculum > Topics to maintain subject/year/topic/subtopic/objective mappings and Curriculum > Teach to create or maintain theory material attached to a selected objective.
+- Use the separate Question Bank menu to generate or import question drafts, review them, and approve reusable questions associated with Curriculum objectives.
+- Assign approved question sets as practice or formal tests.
+- Use **Curriculum** with **Topics** and **Teach** sections. Topics hold subject/year/topic/subtopic/objective mappings. Teach creates or maintains theory explanations attached to those mappings.
+- Use the separate **Question Bank** menu to generate, import, review, and approve questions tagged to Curriculum objectives. Do not maintain topic definitions in Question Bank.
 - View curriculum-based educational progress and submitted answers for all students in the teacher's organization.
 - View curriculum-focused, nontechnical student learning reports for all students in the teacher's organization.
 - View learning information needed to support instruction, not private parent or family information or unrelated account details.
@@ -144,8 +144,10 @@ Capabilities:
 - View explanations
 - Track their own progress only.
 - Practice questions and view their own results only.
-- Use the tutoring navigation sections **Learn**, **Exercise**, and **Test**. Learn presents lessons; Exercise supports practice; Test presents an assessment.
-- View only their own curriculum-based results and progress, including lesson, exercise, and test work they completed.
+- Use only **Learn** and **Report** in the tutoring navigation.
+- In Learn, choose a permitted subject and topic, then choose **Learn the theory** or **Practice**. Theory mode presents the teacher's theory for that Curriculum objective, followed by two approved practice questions from the Question Bank. Practice mode starts an approved question immediately, without a theory step.
+- Find assigned formal tests under Learn > **Assigned tests**; do not show a separate top-level Test menu.
+- View only their own curriculum-based results and progress in Report, including theory, practice, and formal test work they completed.
 
 ## Account Access
 
@@ -167,9 +169,18 @@ Store a student's year level on the student's organization-specific profile, usi
 
 Every question is tagged with one or two Australian Curriculum year levels, never more than two. Students may view and answer a question when at least one of its tagged year levels is equal to or lower than the student's current year level. They must not be able to discover or access questions tagged only above their level, including through direct API requests, search, generated sets, lessons, exercises, or tests. Apply this rule server-side to both reads and submissions. A question shared between year levels remains one question record with both year tags.
 
+## Student Learn Journey
+
+Students have only two learning menu items: **Learn** and **Report**. Learn starts with subject selection, then lists Curriculum topics allowed for the student's year level and below. After choosing a topic, the student selects one of two modes:
+
+- **Learn the theory:** present the theory explanation maintained by a Teacher under Curriculum > Teach for the selected objective. Follow it with two approved questions from the Question Bank tagged to that objective and available at the student's year level or lower.
+- **Practice:** begin an approved question for the selected objective immediately, with no theory screen first. Continue with additional questions as the practice session proceeds.
+
+Assigned formal assessments are listed under Learn > **Assigned tests**. Test questions still use approved Question Bank content, and answer keys remain hidden until the assessment permits showing results. Report shows the student's own theory, practice, and formal assessment activity and curriculum progress. Enforce topic visibility, year-level eligibility, assignment ownership, and result scope on the server.
+
 ## Lesson and Question Generation
 
-Teachers can request a generated lesson or question bank using a prompt with or without an example. An example may be entered as text or uploaded as a JPEG/PNG image, text-based PDF, DOCX Word document, or XLSX Excel workbook. CSV is reserved for the dedicated question import flow. The AI uses the supplied example to create similar material that assesses the same skill and objective without reproducing the example. Validate and extract supported file content before sending it to the AI. Generated question banks are saved as tenant-scoped drafts for teacher review; do not publish or assign generated content automatically.
+Teachers can create or generate theory under Curriculum > Teach for a selected topic/subtopic/objective. Teachers can generate question banks under the separate Question Bank menu, selecting an existing Curriculum objective rather than defining topics there. A prompt may include a text example or JPEG/PNG image, text-based PDF, DOCX Word document, or XLSX Excel workbook. CSV is reserved for dedicated import flows. The AI uses supplied examples to create similar material that assesses the selected skill and objective without reproducing the example. Validate and extract supported file content before sending it to the AI. Generated questions are saved as tenant-scoped drafts for teacher review; do not approve or assign generated content automatically.
 
 The detailed Question Bank navigation, curriculum objective catalog, CSV format, draft review, and per-question approval requirements are defined in [Question Bank Workflow](#question-bank-workflow).
 
@@ -179,13 +190,14 @@ Lessons, exercises, and tests are aligned to the student's Australian Curriculum
 
 ### Question Bank Workflow
 
-The teacher Question Bank menu contains five sections: **Topics**, **Generate**, **Import**, **Draft Questions**, and **Approved Questions**. It is available to authorized Teachers in their organization.
+The teacher Question Bank menu contains four sections: **Generate**, **Import**, **Draft Questions**, and **Approved Questions**. It is available to authorized Teachers in their organization. Curriculum topics and objectives are maintained under Curriculum > Topics, and theory is maintained under Curriculum > Teach.
 
-- **Topics:** Show curriculum entries by subject and Australian Curriculum year level. Each entry has a topic, subtopic, and learning objective. Teachers can add entries manually or import a CSV with the exact header `subject,year_level,topic,subtopic,objective`. Accept supported subjects and Year 1–12, skip duplicates, and scope entries to the organization. Entries are teacher-managed curriculum mappings; the application must not imply that teacher-created entries are an official curriculum source.
-- **Generate:** Let a Teacher submit a prompt with an optional text or supported file example, select the curriculum objective/year level, difficulty, and count, and generate a draft set. Generation does not publish or assign questions.
+- **Generate:** Let a Teacher select an existing Curriculum objective and year level, submit a prompt with an optional text or supported file example, choose difficulty and count, and generate a draft set. Generation does not publish or assign questions.
 - **Import:** Validate and import question rows from CSV as drafts. This section is only for importing questions; it does not generate questions from CSV examples. CSV imports do not bypass review or approval.
 - **Draft Questions:** List generated and imported questions awaiting review. A Teacher can edit the question, choices, answer key, explanation, year tags, difficulty, and add review notes. Draft changes and approval actions are audited.
-- **Approved Questions:** List questions that a Teacher approved for subsequent lesson, exercise, or test composition. Approval is per question and records the approving user and time. Approval does not itself assign a question to a student.
+- **Approved Questions:** List questions that a Teacher approved for use in theory follow-up practice, practice sessions, or assigned tests. Approval is per question and records the approving user and time. Approval does not itself assign a question to a student.
+
+Curriculum > Topics lists teacher-managed mappings by subject and Australian Curriculum year level. Teachers can add an entry manually or import a CSV with the exact header `subject,year_level,topic,subtopic,objective`. Accept supported subjects and Year 1–12, skip duplicates, and scope entries to the organization. Do not imply that teacher-created entries are an official curriculum source. Curriculum > Teach attaches the teacher's theory explanation/material to a selected Curriculum objective. Teachers save theory as a draft and publish it for student Learn mode; draft theory is not visible to students.
 
 Each question remains tagged to one or two year levels. The UI and API validate the same rule. Imported question rows must be checked for supported answer types, answer/choice consistency, year levels, difficulty, and size limits. Keep the source prompt with its draft set for teacher traceability; do not retain uploaded example file bytes or include prompt/example contents in operational logs or audit details.
 
